@@ -501,7 +501,7 @@ export default function BKPeduliSiswaApp({ onBack, onOpenSidebar, user }: { onBa
         </aside>
 
         {/* Right Content Area */}
-        <main className="flex-1 overflow-y-auto bg-slate-50 p-3 sm:p-6 lg:p-8 print:overflow-visible print:p-0 print:bg-white">
+        <main className="relative flex-1 overflow-y-auto bg-slate-50 p-3 sm:p-6 lg:p-8 print:overflow-visible print:p-0 print:bg-white">
           <div className="max-w-7xl mx-auto">
             {activeTab === 'form_a' && <BKAgendaKerja user={user} />}
             {activeTab === 'form_b' && <BKUndanganOrtu user={user} />}

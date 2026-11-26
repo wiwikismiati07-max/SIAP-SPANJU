@@ -248,10 +248,9 @@ export default function BKSiswaATS({ user }: { user?: any }) {
 
   const toggleAlasan = (code: string) => {
     setFormData((prev) => {
-      const exists = prev.alasan_kode.includes(code);
-      const next = exists
-        ? prev.alasan_kode.filter((c) => c !== code)
-        : [...prev.alasan_kode, code];
+      const current = Array.isArray(prev.alasan_kode) ? prev.alasan_kode : [];
+      const exists = current.includes(code);
+      const next = exists ? current.filter((c) => c !== code) : [...current, code];
       return { ...prev, alasan_kode: next };
     });
   };
@@ -794,28 +793,27 @@ export default function BKSiswaATS({ user }: { user?: any }) {
                 IV. PILIH ALASAN DENGAN MEMBERIKAN TANDA CENTANG
               </h4>
               <span className="text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200">
-                {formData.alasan_kode.length} Alasan Dipilih
+                {(Array.isArray(formData.alasan_kode) ? formData.alasan_kode : []).length} Alasan Dipilih
               </span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {ATS_ALASAN_OPTIONS.map((opt) => {
-                const isChecked = formData.alasan_kode.includes(opt.code);
+                const selectedList = Array.isArray(formData.alasan_kode) ? formData.alasan_kode : [];
+                const isChecked = selectedList.includes(opt.code);
                 return (
-                  <label
+                  <button
                     key={opt.code}
-                    className={`flex items-start gap-3 p-2.5 rounded-xl border cursor-pointer transition-all select-none ${
+                    type="button"
+                    role="checkbox"
+                    aria-checked={isChecked}
+                    onClick={() => toggleAlasan(opt.code)}
+                    className={`w-full text-left flex items-start gap-3 p-2.5 rounded-xl border cursor-pointer transition-all select-none focus:outline-none focus:ring-2 focus:ring-blue-400/50 ${
                       isChecked
                         ? 'bg-blue-50/80 border-blue-400 text-slate-900 shadow-xs'
                         : 'bg-slate-50/50 border-slate-200 text-slate-700 hover:bg-slate-100/70'
                     }`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={() => toggleAlasan(opt.code)}
-                      className="sr-only"
-                    />
                     <span
                       className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
                         isChecked
@@ -829,12 +827,12 @@ export default function BKSiswaATS({ user }: { user?: any }) {
                       <span className="font-mono font-bold mr-1.5">{opt.code}</span>
                       {opt.label}
                     </span>
-                  </label>
+                  </button>
                 );
               })}
             </div>
 
-            {formData.alasan_kode.includes('K_13') && (
+            {Array.isArray(formData.alasan_kode) && formData.alasan_kode.includes('K_13') && (
               <div className="pt-1">
                 <label className="block text-[11px] font-black uppercase text-slate-600 mb-1.5">
                   KETERANGAN TAMBAHAN (K_13 LAINNYA)
