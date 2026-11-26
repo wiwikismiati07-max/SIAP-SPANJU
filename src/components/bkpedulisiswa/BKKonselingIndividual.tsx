@@ -18,7 +18,7 @@ import {
   Upload,
   Eye,
 } from 'lucide-react';
-import { sabdaService, KonselingIndividualBK, GURU_BK_OPTIONS, getDefaultGuruBK } from '../../lib/sabdaBkService';
+import { sabdaService, KonselingIndividualBK, GURU_BK_OPTIONS, getDefaultGuruBK, formatNamaGelar } from '../../lib/sabdaBkService';
 import { supabase, fetchAllSiswa, normalizeKelasKey } from '../../lib/supabase';
 import { printBKReport } from './BKKopSurat';
 
@@ -1272,14 +1272,14 @@ export default function BKKonselingIndividual({ user }: { user?: any }) {
                 <p>Mengetahui,</p>
                 <p>Kepala SMP Negeri 7 Pasuruan</p>
                 <div className="h-16" />
-                <p className="font-bold underline uppercase">NUR FADILAH, S.Pd., M.Pd</p>
+                <p className="font-bold underline">NUR FADILAH, S.Pd., M.Pd</p>
                 <p>NIP. 19860410 201001 2 030</p>
               </div>
               <div>
                 <p>Pasuruan, {formatTanggalIndo(printItem.tanggal)}</p>
                 <p>Guru Bimbingan dan Konseling</p>
                 <div className="h-16" />
-                <p className="font-bold underline uppercase">{printItem.guru_bk || 'WIWIK ISMIATI, S.Pd'}</p>
+                <p className="font-bold underline">{formatNamaGelar(printItem.guru_bk || 'WIWIK ISMIATI, S.Pd')}</p>
                 <p>NIP. {printItem.guru_bk_nip || getGuruBkNip(printItem.guru_bk)}</p>
               </div>
             </div>

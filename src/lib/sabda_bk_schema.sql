@@ -199,6 +199,8 @@ CREATE TABLE IF NOT EXISTS public.bk_siswa_ats (
     status_penanganan TEXT DEFAULT 'Pendampingan',
     catatan_hasil TEXT,
     petugas_pendamping TEXT DEFAULT 'WIWIK ISMIATI, S.Pd',
+    ttd_sasaran TEXT,
+    ttd_pelaksana TEXT,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 

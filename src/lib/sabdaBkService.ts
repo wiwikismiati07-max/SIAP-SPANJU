@@ -11,6 +11,27 @@ export const getDefaultGuruBK = (user?: any): string => {
   return GURU_BK_OPTIONS[0];
 };
 
+export const formatNamaGelar = (raw?: string): string => {
+  const text = (raw || '').trim();
+  if (!text) return '';
+  const commaIdx = text.indexOf(',');
+  if (commaIdx === -1) return text.toUpperCase();
+  const nama = text.slice(0, commaIdx).trim().toUpperCase();
+  const gelar = text
+    .slice(commaIdx + 1)
+    .trim()
+    .replace(/\bS\.\s*PD\b/gi, 'S.Pd')
+    .replace(/\bM\.\s*PD\b/gi, 'M.Pd')
+    .replace(/\bS\.\s*KOM\b/gi, 'S.Kom')
+    .replace(/\bS\.\s*AG\b/gi, 'S.Ag')
+    .replace(/\bS\.\s*SI\b/gi, 'S.Si')
+    .replace(/\bS\.\s*PSI\b/gi, 'S.Psi')
+    .replace(/\bM\.\s*PSI\b/gi, 'M.Psi')
+    .replace(/\bM\.\s*SI\b/gi, 'M.Si')
+    .replace(/\bS\.\s*SOS\b/gi, 'S.Sos');
+  return `${nama}, ${gelar}`;
+};
+
 export interface AgendaKerjaBK {
   id: string;
   tanggal: string;
@@ -191,6 +212,9 @@ export interface SiswaATSBK {
   // V. Catatan Hasil Kunjungan
   catatan_hasil: string;
   petugas_pendamping: string;
+  // Tanda Tangan Elektronik (permanen; hanya operator/admin dapat menghapus)
+  ttd_sasaran?: string;
+  ttd_pelaksana?: string;
   created_at?: string;
 }
 
@@ -578,6 +602,8 @@ CREATE TABLE IF NOT EXISTS public.bk_siswa_ats (
     status_penanganan TEXT DEFAULT 'Pendampingan',
     catatan_hasil TEXT,
     petugas_pendamping TEXT DEFAULT 'WIWIK ISMIATI, S.Pd',
+    ttd_sasaran TEXT,
+    ttd_pelaksana TEXT,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -855,6 +881,8 @@ const upsertSqlRecord = async <T extends Record<string, any>>(tableName: string,
           'bukti_fisik',
           'foto_kegiatan',
           'anggota_siswa',
+          'ttd_sasaran',
+          'ttd_pelaksana',
         ];
         let stripped = false;
         for (const col of possibleExtraCols) {
@@ -943,8 +971,18 @@ export const getSabdaData = async <T>(tableName: string, storageKey: string, ini
     if (item && (item as any).id) {
       const id = String((item as any).id);
       if (!allDeletedSet.has(id)) {
-        const existingSnapshot = cloudMap.get(id) || {};
-        cloudMap.set(id, { ...existingSnapshot, ...item });
+        const existingSnapshot = cloudMap.get(id) as any;
+        if (!existingSnapshot) {
+          cloudMap.set(id, item);
+        } else {
+          const snapTime = existingSnapshot.created_at ? new Date(existingSnapshot.created_at).getTime() : 0;
+          const sqlTime = (item as any).created_at ? new Date((item as any).created_at).getTime() : 0;
+          if (snapTime >= sqlTime) {
+            cloudMap.set(id, { ...item, ...existingSnapshot });
+          } else {
+            cloudMap.set(id, { ...existingSnapshot, ...item });
+          }
+        }
       }
     }
   });

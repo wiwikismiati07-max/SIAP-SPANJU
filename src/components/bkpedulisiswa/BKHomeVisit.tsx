@@ -955,7 +955,7 @@ export default function BKHomeVisit({ user }: { user?: any }) {
                 <div>
                   <p>Petugas Guru BK,</p>
                   <div className="h-16" />
-                  <p className="font-black underline uppercase">WIWIK ISMIATI, S.Pd</p>
+                  <p className="font-black underline">WIWIK ISMIATI, S.Pd</p>
                   <p className="text-[10px] text-slate-500">NIP. 19831116 200904 2 003</p>
                 </div>
               </div>

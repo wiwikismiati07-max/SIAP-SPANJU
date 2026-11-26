@@ -12,13 +12,16 @@ import {
   UserCheck,
   HeartHandshake,
   Check,
-  X
+  X,
+  PenTool,
+  Lock
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { id as idLocale } from 'date-fns/locale';
-import { sabdaService, SiswaATSBK, GURU_BK_OPTIONS, getDefaultGuruBK } from '../../lib/sabdaBkService';
+import { sabdaService, SiswaATSBK, GURU_BK_OPTIONS, getDefaultGuruBK, formatNamaGelar } from '../../lib/sabdaBkService';
 import { supabase, fetchAllSiswa, normalizeKelasKey } from '../../lib/supabase';
 import BKKopSurat, { printBKReport } from './BKKopSurat';
+import BKSignaturePadModal from './BKSignaturePadModal';
 
 const CLASSES = ['7A','7B','7C','7D','7E','7F','7G','7H','8A','8B','8C','8D','8E','8F','8G','8H','9A','9B','9C','9D','9E','9F','9G','9H'];
 
@@ -116,6 +119,26 @@ export default function BKSiswaATS({ user }: { user?: any }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [printItem, setPrintItem] = useState<SiswaATSBK | null>(null);
+  const [signatureModal, setSignatureModal] = useState<{
+    role: 'sasaran' | 'pelaksana';
+    target: 'form' | 'print';
+    signerName: string;
+  } | null>(null);
+  const [deleteSigConfirm, setDeleteSigConfirm] = useState<{
+    role: 'sasaran' | 'pelaksana';
+    target: 'form' | 'print';
+    signerName: string;
+  } | null>(null);
+
+  const isTamu =
+    String(user?.role || '').toLowerCase().trim() === 'tamu' ||
+    String(user?.username || '').toLowerCase().trim() === 'tamu';
+  const isAdminOrOperator =
+    !isTamu &&
+    (user?.role === 'full' ||
+      ['admin', 'operator'].includes(String(user?.role || '').toLowerCase().trim()) ||
+      String(user?.username || '').toLowerCase().includes('admin') ||
+      String(user?.username || '').toLowerCase().includes('operator'));
 
   const defaultDate = new Date().toISOString().split('T')[0];
   const defaultGuru = getDefaultGuruBK(user);
@@ -124,7 +147,7 @@ export default function BKSiswaATS({ user }: { user?: any }) {
   const createEmptyForm = () => ({
     tanggal_identifikasi: defaultDate,
     unit_jenis: 'SMP' as 'SD' | 'SMP' | 'KELURAHAN',
-    nama_wilayah: 'GADINGREJO',
+    nama_wilayah: 'SMP NEGERI 7 PASURUAN',
     // I. Identitas Pelaksana
     pelaksana_nama: defaultGuru,
     pelaksana_nip: defaultPreset.nip,
@@ -148,7 +171,10 @@ export default function BKSiswaATS({ user }: { user?: any }) {
     alasan_lainnya: '',
     // V. Catatan Hasil Kunjungan & Status
     catatan_hasil: '',
-    status_penanganan: 'Pendampingan' as SiswaATSBK['status_penanganan']
+    status_penanganan: 'Pendampingan' as SiswaATSBK['status_penanganan'],
+    // VI. Tanda Tangan Elektronik
+    ttd_sasaran: '',
+    ttd_pelaksana: ''
   });
 
   const [formData, setFormData] = useState(createEmptyForm);
@@ -289,11 +315,21 @@ export default function BKSiswaATS({ user }: { user?: any }) {
 
     try {
       const alasanSummary = buildAlasanSummary(formData.alasan_kode, formData.alasan_lainnya);
+      const existingRecord = editingId ? atsList.find((item) => item.id === editingId) : undefined;
+      const finalTtdSasaran =
+        !isAdminOrOperator && existingRecord?.ttd_sasaran
+          ? existingRecord.ttd_sasaran
+          : formData.ttd_sasaran || '';
+      const finalTtdPelaksana =
+        !isAdminOrOperator && existingRecord?.ttd_pelaksana
+          ? existingRecord.ttd_pelaksana
+          : formData.ttd_pelaksana || '';
+
       const record: SiswaATSBK = {
         id: editingId || `ats-${Date.now()}`,
         tanggal_identifikasi: formData.tanggal_identifikasi,
         unit_jenis: formData.unit_jenis,
-        nama_wilayah: formData.nama_wilayah.trim() || 'GADINGREJO',
+        nama_wilayah: formData.nama_wilayah.trim() || 'SMP NEGERI 7 PASURUAN',
         pelaksana_nama: formData.pelaksana_nama.trim(),
         pelaksana_nip: formData.pelaksana_nip.trim(),
         pelaksana_jabatan: formData.pelaksana_jabatan.trim() || 'GURU BK',
@@ -318,6 +354,8 @@ export default function BKSiswaATS({ user }: { user?: any }) {
         status_penanganan: formData.status_penanganan,
         catatan_hasil: formData.catatan_hasil.trim(),
         petugas_pendamping: formData.pelaksana_nama.trim(),
+        ttd_sasaran: finalTtdSasaran,
+        ttd_pelaksana: finalTtdPelaksana,
         created_at: new Date().toISOString()
       };
 
@@ -352,7 +390,10 @@ export default function BKSiswaATS({ user }: { user?: any }) {
     setFormData({
       tanggal_identifikasi: item.tanggal_identifikasi || defaultDate,
       unit_jenis: item.unit_jenis || 'SMP',
-      nama_wilayah: item.nama_wilayah || 'GADINGREJO',
+      nama_wilayah:
+        !item.nama_wilayah || item.nama_wilayah.toUpperCase() === 'GADINGREJO'
+          ? 'SMP NEGERI 7 PASURUAN'
+          : item.nama_wilayah,
       pelaksana_nama: pelName,
       pelaksana_nip: item.pelaksana_nip ?? (preset?.nip || ''),
       pelaksana_jabatan: item.pelaksana_jabatan || 'GURU BK',
@@ -371,7 +412,9 @@ export default function BKSiswaATS({ user }: { user?: any }) {
       alasan_kode: Array.isArray(item.alasan_kode) ? item.alasan_kode : [],
       alasan_lainnya: item.alasan_lainnya || '',
       catatan_hasil: item.catatan_hasil || '',
-      status_penanganan: item.status_penanganan || 'Pendampingan'
+      status_penanganan: item.status_penanganan || 'Pendampingan',
+      ttd_sasaran: item.ttd_sasaran || '',
+      ttd_pelaksana: item.ttd_pelaksana || ''
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -384,6 +427,125 @@ export default function BKSiswaATS({ user }: { user?: any }) {
       setStatusMsg({ type: 'success', text: 'Data formulir kunjungan ATS berhasil dihapus.' });
     } catch {
       setStatusMsg({ type: 'error', text: 'Gagal menghapus data.' });
+    }
+  };
+
+  const handleSaveSignature = async (signatureUrl: string) => {
+    if (!signatureModal) return;
+    const field = signatureModal.role === 'sasaran' ? 'ttd_sasaran' : 'ttd_pelaksana';
+    const roleLabel = signatureModal.role === 'sasaran' ? 'Sasaran' : 'Pelaksana';
+
+    if (signatureModal.target === 'print' && printItem) {
+      if (printItem[field]) {
+        setStatusMsg({
+          type: 'error',
+          text: `Tanda tangan ${roleLabel} sudah tersimpan permanen dan tidak dapat diubah.`
+        });
+        return;
+      }
+      const updatedRecord: SiswaATSBK = {
+        ...printItem,
+        [field]: signatureUrl,
+        created_at: new Date().toISOString()
+      };
+      const updatedList = await sabdaService.saveATS(updatedRecord);
+      setAtsList(updatedList);
+      setPrintItem(updatedRecord);
+      if (editingId === printItem.id) {
+        setFormData((prev) => ({ ...prev, [field]: signatureUrl }));
+      }
+      setStatusMsg({
+        type: 'success',
+        text: `Tanda tangan elektronik ${roleLabel} berhasil disimpan secara permanen.`
+      });
+      return;
+    }
+
+    // Target === 'form'
+    if (formData[field]) {
+      setStatusMsg({
+        type: 'error',
+        text: `Tanda tangan ${roleLabel} sudah terisi dan terkunci.`
+      });
+      return;
+    }
+
+    setFormData((prev) => ({ ...prev, [field]: signatureUrl }));
+
+    if (editingId) {
+      const existing = atsList.find((item) => item.id === editingId);
+      if (existing) {
+        const updatedRecord: SiswaATSBK = {
+          ...existing,
+          [field]: signatureUrl,
+          created_at: new Date().toISOString()
+        };
+        const updatedList = await sabdaService.saveATS(updatedRecord);
+        setAtsList(updatedList);
+        if (printItem?.id === editingId) {
+          setPrintItem(updatedRecord);
+        }
+        setStatusMsg({
+          type: 'success',
+          text: `Tanda tangan elektronik ${roleLabel} berhasil disimpan secara permanen.`
+        });
+        return;
+      }
+    }
+
+    setStatusMsg({
+      type: 'success',
+      text: `Tanda tangan elektronik ${roleLabel} ditambahkan. Klik Simpan Formulir untuk menyimpan seluruh data.`
+    });
+  };
+
+  const handleConfirmDeleteSignature = async () => {
+    if (!isAdminOrOperator || !deleteSigConfirm) return;
+    const field = deleteSigConfirm.role === 'sasaran' ? 'ttd_sasaran' : 'ttd_pelaksana';
+    const roleLabel = deleteSigConfirm.role === 'sasaran' ? 'Sasaran' : 'Pelaksana';
+
+    try {
+      if (deleteSigConfirm.target === 'print' && printItem) {
+        const updatedRecord: SiswaATSBK = {
+          ...printItem,
+          [field]: '',
+          created_at: new Date().toISOString()
+        };
+        const updatedList = await sabdaService.saveATS(updatedRecord);
+        setAtsList(updatedList);
+        setPrintItem(updatedRecord);
+        if (editingId === printItem.id) {
+          setFormData((prev) => ({ ...prev, [field]: '' }));
+        }
+      } else {
+        setFormData((prev) => ({ ...prev, [field]: '' }));
+        if (editingId) {
+          const existing = atsList.find((item) => item.id === editingId);
+          if (existing) {
+            const updatedRecord: SiswaATSBK = {
+              ...existing,
+              [field]: '',
+              created_at: new Date().toISOString()
+            };
+            const updatedList = await sabdaService.saveATS(updatedRecord);
+            setAtsList(updatedList);
+            if (printItem?.id === editingId) {
+              setPrintItem(updatedRecord);
+            }
+          }
+        }
+      }
+      setStatusMsg({
+        type: 'success',
+        text: `Tanda tangan elektronik ${roleLabel} berhasil dihapus oleh Operator/Admin.`
+      });
+    } catch (err: any) {
+      setStatusMsg({
+        type: 'error',
+        text: err?.message || 'Gagal menghapus tanda tangan elektronik.'
+      });
+    } finally {
+      setDeleteSigConfirm(null);
     }
   };
 
@@ -535,7 +697,7 @@ export default function BKSiswaATS({ user }: { user?: any }) {
                 type="text"
                 value={formData.nama_wilayah}
                 onChange={(e) => setFormData({ ...formData, nama_wilayah: e.target.value })}
-                placeholder="Contoh: GADINGREJO"
+                placeholder="Contoh: SMP NEGERI 7 PASURUAN"
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-800 uppercase focus:border-blue-500 outline-none"
                 required
               />
@@ -887,6 +1049,146 @@ export default function BKSiswaATS({ user }: { user?: any }) {
             </div>
           </div>
 
+          {/* SECTION VI: TANDA TANGAN ELEKTRONIK */}
+          <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+              <div className="flex items-center gap-2">
+                <PenTool size={15} className="text-blue-600" />
+                <span className="text-xs font-black uppercase tracking-wider text-slate-800">
+                  VI. TANDA TANGAN ELEKTRONIK (TERSIMPAN PERMANEN)
+                </span>
+              </div>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+                <Lock size={12} className="text-emerald-600" />
+                Hanya Operator / Admin yang dapat menghapus setelah tersimpan
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* TTD Sasaran */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col justify-between gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-black uppercase text-slate-700">Tanda Tangan Sasaran</p>
+                    <p className="text-xs text-slate-500 font-medium truncate">
+                      {formData.nama_siswa || 'Nama Sasaran belum diisi'}
+                    </p>
+                  </div>
+                  {formData.ttd_sasaran && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-700 text-[10px] font-bold">
+                      <Lock size={11} /> Tersimpan Permanen
+                    </span>
+                  )}
+                </div>
+
+                {formData.ttd_sasaran ? (
+                  <div className="space-y-2">
+                    <div className="h-24 rounded-lg bg-white border border-slate-200 flex items-center justify-center p-2">
+                      <img
+                        src={formData.ttd_sasaran}
+                        alt="Tanda Tangan Elektronik Sasaran"
+                        className="max-h-20 max-w-full object-contain"
+                      />
+                    </div>
+                    {isAdminOrOperator && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteSigConfirm({
+                              role: 'sasaran',
+                              target: 'form',
+                              signerName: formData.nama_siswa || 'Sasaran'
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold transition-colors cursor-pointer"
+                        >
+                          <Trash2 size={12} /> Hapus TTD (Operator/Admin)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSignatureModal({
+                        role: 'sasaran',
+                        target: 'form',
+                        signerName: formData.nama_siswa || 'Sasaran'
+                      })
+                    }
+                    className="h-24 rounded-lg border-2 border-dashed border-blue-300 bg-white hover:bg-blue-50/70 text-blue-700 flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <PenTool size={18} />
+                    <span className="text-xs font-bold">Klik untuk Tanda Tangan Sasaran</span>
+                  </button>
+                )}
+              </div>
+
+              {/* TTD Pelaksana */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col justify-between gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-black uppercase text-slate-700">Tanda Tangan Pelaksana</p>
+                    <p className="text-xs text-slate-500 font-medium truncate">
+                      {formatNamaGelar(formData.pelaksana_nama) || 'Pelaksana'}
+                    </p>
+                  </div>
+                  {formData.ttd_pelaksana && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-700 text-[10px] font-bold">
+                      <Lock size={11} /> Tersimpan Permanen
+                    </span>
+                  )}
+                </div>
+
+                {formData.ttd_pelaksana ? (
+                  <div className="space-y-2">
+                    <div className="h-24 rounded-lg bg-white border border-slate-200 flex items-center justify-center p-2">
+                      <img
+                        src={formData.ttd_pelaksana}
+                        alt="Tanda Tangan Elektronik Pelaksana"
+                        className="max-h-20 max-w-full object-contain"
+                      />
+                    </div>
+                    {isAdminOrOperator && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteSigConfirm({
+                              role: 'pelaksana',
+                              target: 'form',
+                              signerName: formatNamaGelar(formData.pelaksana_nama) || 'Pelaksana'
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold transition-colors cursor-pointer"
+                        >
+                          <Trash2 size={12} /> Hapus TTD (Operator/Admin)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSignatureModal({
+                        role: 'pelaksana',
+                        target: 'form',
+                        signerName: formatNamaGelar(formData.pelaksana_nama) || 'Pelaksana'
+                      })
+                    }
+                    className="h-24 rounded-lg border-2 border-dashed border-blue-300 bg-white hover:bg-blue-50/70 text-blue-700 flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <PenTool size={18} />
+                    <span className="text-xs font-bold">Klik untuk Tanda Tangan Pelaksana</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
           {/* Form Actions */}
           <div className="flex items-center gap-3 pt-2">
             <button
@@ -1115,8 +1417,6 @@ export default function BKSiswaATS({ user }: { user?: any }) {
           printItem.pelaksana_hp ||
           PELAKSANA_PRESETS[pelNama]?.hp ||
           '0851-6870-0953';
-        const unitJenis = printItem.unit_jenis || 'SMP';
-        const namaWilayah = printItem.nama_wilayah || 'GADINGREJO';
         const normKat = normalizeKategoriValue(printItem.kategori_ats);
         const bertemuNama = printItem.bertemu_nama || printItem.nama_ortu || '-';
         const bertemuStatus = printItem.bertemu_status || 'IBU';
@@ -1154,7 +1454,7 @@ export default function BKSiswaATS({ user }: { user?: any }) {
               {/* Official Letterhead */}
               <BKKopSurat />
 
-              {/* Document Title matching image_365676c9.png */}
+              {/* Document Title */}
               <div className="text-center my-4 leading-snug">
                 <h2 className="text-sm sm:text-base font-black uppercase tracking-wide">
                   FORMULIR KUNJUNGAN PENCEGAHAN DAN PENANGANAN
@@ -1163,18 +1463,7 @@ export default function BKSiswaATS({ user }: { user?: any }) {
                   ANAK TIDAK SEKOLAH DAN ANAK BERESIKO PUTUS SEKOLAH
                 </h3>
                 <p className="text-xs sm:text-sm font-black uppercase mt-0.5">
-                  <span className={unitJenis === 'SD' ? '' : 'line-through text-slate-500 font-semibold'}>
-                    SD
-                  </span>
-                  /
-                  <span className={unitJenis === 'SMP' ? '' : 'line-through text-slate-500 font-semibold'}>
-                    SMP
-                  </span>
-                  /
-                  <span className={unitJenis === 'KELURAHAN' ? '' : 'line-through text-slate-500 font-semibold'}>
-                    KELURAHAN
-                  </span>
-                  * {namaWilayah}
+                  SMP NEGERI 7 PASURUAN
                 </p>
               </div>
 
@@ -1186,7 +1475,7 @@ export default function BKSiswaATS({ user }: { user?: any }) {
                   <div className="pl-7 space-y-0.5">
                     <div className="grid grid-cols-12">
                       <span className="col-span-4">1. &nbsp; NAMA</span>
-                      <span className="col-span-8 font-bold uppercase">: {pelNama}</span>
+                      <span className="col-span-8 font-bold">: {formatNamaGelar(pelNama)}</span>
                     </div>
                     <div className="grid grid-cols-12">
                       <span className="col-span-4">2. &nbsp; NIP</span>
@@ -1323,25 +1612,131 @@ export default function BKSiswaATS({ user }: { user?: any }) {
                 </div>
               </div>
 
-              {/* Signatures matching image_365676c9.png */}
+              {/* Signatures with Permanent Electronic Signature Support */}
               <div className="mt-8 pt-2 grid grid-cols-2 gap-8 text-xs sm:text-[13px]">
+                {/* Kolom Sasaran */}
                 <div className="pl-7 flex flex-col justify-between">
                   <div>
                     <p>&nbsp;</p>
                     <p className="font-semibold">Sasaran</p>
                   </div>
-                  <div className="mt-16">
+
+                  <div className="my-2 min-h-[76px] flex flex-col justify-center">
+                    {printItem.ttd_sasaran ? (
+                      <div className="flex flex-col items-start gap-1">
+                        <img
+                          src={printItem.ttd_sasaran}
+                          alt="Tanda Tangan Elektronik Sasaran"
+                          className="h-16 max-w-[210px] object-contain"
+                        />
+                        <div className="flex flex-wrap items-center gap-1.5 print:hidden">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                            <Lock size={10} /> Tersimpan Permanen
+                          </span>
+                          {isAdminOrOperator && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteSigConfirm({
+                                  role: 'sasaran',
+                                  target: 'print',
+                                  signerName: printItem.nama_siswa
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-bold transition-colors cursor-pointer"
+                              title="Hanya Operator/Admin yang dapat menghapus tanda tangan"
+                            >
+                              <Trash2 size={10} /> Hapus TTD
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSignatureModal({
+                              role: 'sasaran',
+                              target: 'print',
+                              signerName: printItem.nama_siswa
+                            })
+                          }
+                          className="print:hidden w-52 h-16 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/40 hover:bg-blue-50 text-blue-700 flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer"
+                        >
+                          <PenTool size={15} />
+                          <span className="text-[11px] font-bold">Tanda Tangan Elektronik</span>
+                        </button>
+                        <div className="hidden print:block h-16" />
+                      </>
+                    )}
+                  </div>
+
+                  <div>
                     <p className="font-bold uppercase">{printItem.nama_siswa}</p>
                   </div>
                 </div>
 
+                {/* Kolom Pelaksana */}
                 <div className="pl-4 flex flex-col justify-between">
                   <div>
                     <p>Pasuruan, {formatTanggalIndo(printItem.tanggal_identifikasi)}</p>
                     <p className="font-semibold">Pelaksana,</p>
                   </div>
-                  <div className="mt-16">
-                    <p className="font-bold underline uppercase">{pelNama}</p>
+
+                  <div className="my-2 min-h-[76px] flex flex-col justify-center">
+                    {printItem.ttd_pelaksana ? (
+                      <div className="flex flex-col items-start gap-1">
+                        <img
+                          src={printItem.ttd_pelaksana}
+                          alt="Tanda Tangan Elektronik Pelaksana"
+                          className="h-16 max-w-[210px] object-contain"
+                        />
+                        <div className="flex flex-wrap items-center gap-1.5 print:hidden">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                            <Lock size={10} /> Tersimpan Permanen
+                          </span>
+                          {isAdminOrOperator && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteSigConfirm({
+                                  role: 'pelaksana',
+                                  target: 'print',
+                                  signerName: formatNamaGelar(pelNama)
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-bold transition-colors cursor-pointer"
+                              title="Hanya Operator/Admin yang dapat menghapus tanda tangan"
+                            >
+                              <Trash2 size={10} /> Hapus TTD
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSignatureModal({
+                              role: 'pelaksana',
+                              target: 'print',
+                              signerName: formatNamaGelar(pelNama)
+                            })
+                          }
+                          className="print:hidden w-52 h-16 rounded-xl border-2 border-dashed border-blue-300 bg-blue-50/40 hover:bg-blue-50 text-blue-700 flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer"
+                        >
+                          <PenTool size={15} />
+                          <span className="text-[11px] font-bold">Tanda Tangan Elektronik</span>
+                        </button>
+                        <div className="hidden print:block h-16" />
+                      </>
+                    )}
+                  </div>
+
+                  <div>
+                    <p className="font-bold underline">{formatNamaGelar(pelNama)}</p>
                     <p className="text-xs">Nip. {pelNip || '-'}</p>
                   </div>
                 </div>
@@ -1370,6 +1765,57 @@ export default function BKSiswaATS({ user }: { user?: any }) {
           </div>
         );
       })()}
+
+      {/* Electronic Signature Pad Modal */}
+      <BKSignaturePadModal
+        isOpen={Boolean(signatureModal)}
+        title={
+          signatureModal?.role === 'sasaran'
+            ? 'Tanda Tangan Elektronik Sasaran'
+            : 'Tanda Tangan Elektronik Pelaksana'
+        }
+        signerName={signatureModal?.signerName || ''}
+        signerRole={signatureModal?.role || 'sasaran'}
+        onClose={() => setSignatureModal(null)}
+        onSave={handleSaveSignature}
+      />
+
+      {/* Admin/Operator Delete Signature Confirmation Modal */}
+      {deleteSigConfirm && isAdminOrOperator && (
+        <div className="fixed inset-0 z-[75] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in duration-150">
+            <div className="flex items-center gap-2.5 mb-2">
+              <div className="p-2 rounded-xl bg-rose-100 text-rose-600">
+                <Trash2 size={18} />
+              </div>
+              <h4 className="font-bold text-slate-900 text-base">Hapus Tanda Tangan Elektronik?</h4>
+            </div>
+            <p className="text-slate-600 text-sm mb-6 leading-relaxed">
+              Sebagai <strong>Operator / Admin</strong>, apakah Anda yakin ingin menghapus tanda tangan elektronik{' '}
+              <strong>
+                {deleteSigConfirm.role === 'sasaran' ? 'Sasaran' : 'Pelaksana'} ({deleteSigConfirm.signerName})
+              </strong>
+              ? Setelah dihapus, kolom tanda tangan dapat diisi ulang.
+            </p>
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDeleteSigConfirm(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-sm cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteSignature}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-sm shadow-md shadow-rose-200 cursor-pointer"
+              >
+                Ya, Hapus TTD
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -642,14 +642,14 @@ export default function BKLaporan({ user }: { user?: any } = {}) {
                   <p>Mengetahui,</p>
                   <p>Kepala UPT SMPN 7 Pasuruan</p>
                   <div className="h-16" />
-                  <p className="font-black underline uppercase">NUR FADILAH, S.Pd</p>
+                  <p className="font-black underline">NUR FADILAH, S.Pd</p>
                   <p className="text-[10px] text-slate-500">NIP. 19860410 201001 2 030</p>
                 </div>
                 <div>
                   <p>Pasuruan, {format(new Date(), 'd MMMM yyyy', { locale: idLocale })}</p>
                   <p>Guru Bimbingan dan Konseling</p>
                   <div className="h-16" />
-                  <p className="font-black underline uppercase">WIWIK ISMIATI, S.Pd</p>
+                  <p className="font-black underline">WIWIK ISMIATI, S.Pd</p>
                   <p className="text-[10px] text-slate-500">NIP. 19831116 200904 2 003</p>
                 </div>
               </div>
