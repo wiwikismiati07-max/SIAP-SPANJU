@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   Users, Calendar, Activity, HeartPulse, Phone, Clock, FileText, 
   PlusSquare, MinusSquare, ChevronDown, RefreshCw, AlertCircle, CheckCircle2,
-  Sparkles, Award
+  Sparkles, Award, Calculator
 } from 'lucide-react';
 import { supabase, fetchAllSiswa } from '../../lib/supabase';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, PieChart, Pie } from 'recharts';
@@ -16,6 +16,17 @@ interface DashboardStats {
   screeningHaid: number;
   totalHadir?: number;
   totalAbsensiTercatat?: number;
+  // Rumus SIM-AGAMA (A, B, C)
+  tanggalHarian?: string;
+  mengikutiHarian?: number;
+  sasaranHarian?: number;
+  tidakMengikutiHarian?: number;
+  persentasePartisipasiHarian?: number;
+  persentaseKetidakhadiranHarian?: number;
+  jumlahPelaksanaanKegiatan?: number;
+  totalPersentasePartisipasiPeriode?: number;
+  rataRataPartisipasiPeriode?: number;
+  persentaseKetidakhadiranPeriode?: number;
 }
 
 const KeagamaanDashboard: React.FC = () => {
@@ -27,7 +38,17 @@ const KeagamaanDashboard: React.FC = () => {
     perluPanggilan: 0,
     screeningHaid: 0,
     totalHadir: 0,
-    totalAbsensiTercatat: 0
+    totalAbsensiTercatat: 0,
+    tanggalHarian: format(new Date(), 'yyyy-MM-dd'),
+    mengikutiHarian: 0,
+    sasaranHarian: 0,
+    tidakMengikutiHarian: 0,
+    persentasePartisipasiHarian: 0,
+    persentaseKetidakhadiranHarian: 0,
+    jumlahPelaksanaanKegiatan: 0,
+    totalPersentasePartisipasiPeriode: 0,
+    rataRataPartisipasiPeriode: 0,
+    persentaseKetidakhadiranPeriode: 0
   });
   const [startDate, setStartDate] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'));
   const [endDate, setEndDate] = useState(format(endOfMonth(new Date()), 'yyyy-MM-dd'));
@@ -114,19 +135,40 @@ const KeagamaanDashboard: React.FC = () => {
           return { offline: true };
         }
 
-        // 1. Fetch Students (paginated), Programs, and Absensi in parallel
-        const [allSiswaRaw, programRes, absensiRes] = await Promise.all([
+        const rangeStart = startDate <= endDate ? startDate : endDate;
+        const rangeEnd = startDate <= endDate ? endDate : startDate;
+
+        // Helper to fetch all agama_absensi rows in [rangeStart, rangeEnd] with pagination
+        const fetchAllAbsensiInRange = async (): Promise<any[]> => {
+          const pageSize = 1000;
+          let from = 0;
+          let hasMore = true;
+          let rows: any[] = [];
+          while (hasMore) {
+            const { data: chunk, error } = await supabase
+              .from('agama_absensi')
+              .select('id, siswa_id, tanggal, jam, kegiatan_id, alasan')
+              .gte('tanggal', rangeStart)
+              .lte('tanggal', rangeEnd)
+              .range(from, from + pageSize - 1);
+            if (error) throw error;
+            const list = chunk || [];
+            rows = rows.concat(list);
+            hasMore = list.length === pageSize;
+            from += pageSize;
+          }
+          return rows;
+        };
+
+        // 1. Fetch Students (paginated), Programs, and Absensi (paginated) in parallel
+        const [allSiswaRaw, programRes, allAbsensi] = await Promise.all([
           fetchAllSiswa(),
           supabase.from('agama_program').select('id, nama_kegiatan'),
-          supabase.from('agama_absensi')
-            .select('id, siswa_id, tanggal, jam, kegiatan_id, alasan')
-            .gte('tanggal', startDate)
-            .lte('tanggal', endDate)
+          fetchAllAbsensiInRange()
         ]);
 
         const allSiswa: any[] = (allSiswaRaw || []).filter((s: any) => !String(s.id || '').startsWith('pad-'));
         const allPrograms: any[] = programRes.data ? programRes.data : [];
-        const allAbsensi: any[] = absensiRes.data ? absensiRes.data : [];
 
         // Build lookup maps for fast in-memory joins (immune to PostgREST relationship issues)
         const siswaMap = new Map<string, any>();
@@ -255,16 +297,119 @@ const KeagamaanDashboard: React.FC = () => {
           }
         });
 
-        // Participation Today
-        const today = format(new Date(), 'yyyy-MM-dd');
-        const todayAbsensi = allAbsensi.filter(a => a.tanggal === today);
-        const todayNonHadir = todayAbsensi.filter(a => a.alasan && a.alasan !== 'Hadir').length;
+        // SIM-AGAMA Formula Calculations (A, B, C)
         const totalSiswaCount = filteredSiswa.length || allSiswa.length || 0;
-        const hadirCount = Math.max(0, totalSiswaCount - todayNonHadir);
+
+        // Helper: compute participation metrics for a single session (list of absensi rows)
+        const evaluateSessionParticipation = (rows: any[]) => {
+          // Deduplicate per student: if a student has any non-Hadir status in the session, mark non-Hadir
+          const studentStatus = new Map<string, boolean>(); // true = Hadir, false = Tidak Hadir
+          rows.forEach((a) => {
+            const sid = String(a.siswa_id || a.id);
+            const isHadir = !a.alasan || a.alasan === 'Hadir';
+            if (!studentStatus.has(sid)) {
+              studentStatus.set(sid, isHadir);
+            } else if (!isHadir) {
+              studentStatus.set(sid, false);
+            }
+          });
+
+          let explicitHadir = 0;
+          let explicitNonHadir = 0;
+          studentStatus.forEach((isHadir) => {
+            if (isHadir) explicitHadir++;
+            else explicitNonHadir++;
+          });
+
+          // If explicit 'Hadir' records exist in this session, target = recorded students;
+          // if only absence records were logged (exception-only), target = totalSiswaCount
+          const sasaran = explicitHadir > 0 ? explicitHadir + explicitNonHadir : totalSiswaCount;
+          const mengikuti =
+            explicitHadir > 0
+              ? explicitHadir
+              : Math.max(0, sasaran - explicitNonHadir);
+          const tidakMengikuti = Math.max(0, sasaran - mengikuti);
+          const persentasePartisipasi =
+            sasaran > 0 ? Math.min(100, Math.max(0, (mengikuti / sasaran) * 100)) : 0;
+          const persentaseKetidakhadiran = Math.max(0, 100 - persentasePartisipasi);
+
+          return {
+            sasaran,
+            mengikuti,
+            tidakMengikuti,
+            persentasePartisipasi,
+            persentaseKetidakhadiran
+          };
+        };
+
+        // Group records by activity execution session: (tanggal + kegiatan_id)
+        const sessionMap = new Map<string, { tanggal: string; kegiatanId: string; rows: any[] }>();
+        filteredAbsensi.forEach((a) => {
+          const tgl = String(a.tanggal || '').slice(0, 10);
+          if (!tgl) return;
+          const kegId = String(a.kegiatan_id || 'umum');
+          const key = `${tgl}__${kegId}`;
+          if (!sessionMap.has(key)) {
+            sessionMap.set(key, { tanggal: tgl, kegiatanId: kegId, rows: [] });
+          }
+          sessionMap.get(key)!.rows.push(a);
+        });
+
+        const sessionList = Array.from(sessionMap.values());
+        const jumlahPelaksanaanKegiatan = sessionList.length;
+        let totalPersentasePartisipasiPeriode = 0;
+        sessionList.forEach((sess) => {
+          const evalRes = evaluateSessionParticipation(sess.rows);
+          totalPersentasePartisipasiPeriode += evalRes.persentasePartisipasi;
+        });
+
+        // C. Rata-rata partisipasi selama satu periode = Total persentase partisipasi setiap kegiatan / Jumlah pelaksanaan kegiatan
+        const rataRataPartisipasiPeriode =
+          jumlahPelaksanaanKegiatan > 0
+            ? totalPersentasePartisipasiPeriode / jumlahPelaksanaanKegiatan
+            : 0;
+        // B. Persentase ketidakhadiran kegiatan (periode) = 100% - Persentase partisipasi
+        const persentaseKetidakhadiranPeriode =
+          jumlahPelaksanaanKegiatan > 0
+            ? Math.max(0, 100 - rataRataPartisipasiPeriode)
+            : 0;
+
+        // A & B (Harian): Reference date = today if today has records in range, else latest recorded date in range, else today/rangeEnd
+        const today = format(new Date(), 'yyyy-MM-dd');
+        const distinctDatesInRange = Array.from(
+          new Set(
+            filteredAbsensi
+              .map((a) => String(a.tanggal || '').slice(0, 10))
+              .filter(Boolean)
+          )
+        ).sort();
+        const todayHasRecords = distinctDatesInRange.includes(today);
+        const tanggalHarian =
+          rangeStart === rangeEnd
+            ? rangeStart
+            : todayHasRecords
+              ? today
+              : distinctDatesInRange.length > 0
+                ? distinctDatesInRange[distinctDatesInRange.length - 1]
+                : today;
+
+        const dailyRows = filteredAbsensi.filter(
+          (a) => String(a.tanggal || '').slice(0, 10) === tanggalHarian
+        );
+        const dailyEval =
+          dailyRows.length > 0
+            ? evaluateSessionParticipation(dailyRows)
+            : {
+                sasaran: totalSiswaCount,
+                mengikuti: totalSiswaCount,
+                tidakMengikuti: 0,
+                persentasePartisipasi: totalSiswaCount > 0 ? 100 : 0,
+                persentaseKetidakhadiran: 0
+              };
 
         const newParticipationData = [
-          { name: 'Mengikuti', value: hadirCount, color: '#10b981' },
-          { name: 'Tidak Mengikuti', value: todayNonHadir, color: '#f43f5e' }
+          { name: 'Mengikuti', value: dailyEval.mengikuti, color: '#10b981' },
+          { name: 'Tidak Mengikuti', value: dailyEval.tidakMengikuti, color: '#f43f5e' }
         ];
 
         // Absent by Activity
@@ -280,13 +425,23 @@ const KeagamaanDashboard: React.FC = () => {
           count: actCounts[k]
         })).sort((a, b) => b.count - a.count).slice(0, 5);
 
-        const newStats = {
+        const newStats: DashboardStats = {
           totalSiswa: totalSiswaCount,
           totalKetidakhadiran,
           perluPanggilan,
           screeningHaid: screeningCount,
           totalHadir,
-          totalAbsensiTercatat
+          totalAbsensiTercatat,
+          tanggalHarian,
+          mengikutiHarian: dailyEval.mengikuti,
+          sasaranHarian: dailyEval.sasaran,
+          tidakMengikutiHarian: dailyEval.tidakMengikuti,
+          persentasePartisipasiHarian: dailyEval.persentasePartisipasi,
+          persentaseKetidakhadiranHarian: dailyEval.persentaseKetidakhadiran,
+          jumlahPelaksanaanKegiatan,
+          totalPersentasePartisipasiPeriode,
+          rataRataPartisipasiPeriode,
+          persentaseKetidakhadiranPeriode
         };
 
         return {
@@ -375,26 +530,37 @@ const KeagamaanDashboard: React.FC = () => {
     setExpandedKeys(new Set());
   };
 
-  // Safe percentage calculation
+  // Safe percentage calculation (Rumus SIM-AGAMA A, B, C)
   const totalParticipation = (participationData[0]?.value || 0) + (participationData[1]?.value || 0);
-  const participationPercentage = totalParticipation > 0 
-    ? Math.round(((participationData[0]?.value || 0) / totalParticipation) * 100) 
-    : 100;
+  const persentasePartisipasiHarian =
+    stats.persentasePartisipasiHarian ??
+    (totalParticipation > 0 ? ((participationData[0]?.value || 0) / totalParticipation) * 100 : 0);
+  const persentaseKetidakhadiranHarian =
+    stats.persentaseKetidakhadiranHarian ?? Math.max(0, 100 - persentasePartisipasiHarian);
 
-  const totalTercatat = stats.totalAbsensiTercatat ?? 0;
-  const totalHadirRange = stats.totalHadir ?? Math.max(0, totalTercatat - stats.totalKetidakhadiran);
-  const persentaseKeberhasilan = totalTercatat > 0 ? (totalHadirRange / totalTercatat) * 100 : 0;
-  const persentaseKetidakhadiran = totalTercatat > 0 ? (stats.totalKetidakhadiran / totalTercatat) * 100 : 0;
+  const jumlahKegiatan = stats.jumlahPelaksanaanKegiatan ?? 0;
+  const totalPersentasePeriode = stats.totalPersentasePartisipasiPeriode ?? 0;
+  const persentaseKeberhasilan =
+    jumlahKegiatan > 0
+      ? (stats.rataRataPartisipasiPeriode ?? 0)
+      : persentasePartisipasiHarian;
+  const persentaseKetidakhadiran =
+    jumlahKegiatan > 0
+      ? (stats.persentaseKetidakhadiranPeriode ?? Math.max(0, 100 - persentaseKeberhasilan))
+      : persentaseKetidakhadiranHarian;
+
   const kategoriKeberhasilan =
-    totalTercatat === 0
+    jumlahKegiatan === 0 && stats.totalSiswa === 0
       ? { label: 'Belum Ada Data', textClass: 'text-slate-400', barClass: 'bg-slate-300' }
-      : persentaseKeberhasilan >= 90
-        ? { label: 'Sangat Berhasil', textClass: 'text-emerald-600', barClass: 'bg-emerald-500' }
-        : persentaseKeberhasilan >= 80
-          ? { label: 'Berhasil', textClass: 'text-teal-600', barClass: 'bg-teal-500' }
-          : persentaseKeberhasilan >= 65
-            ? { label: 'Cukup', textClass: 'text-amber-600', barClass: 'bg-amber-500' }
-            : { label: 'Perlu Pembinaan', textClass: 'text-rose-600', barClass: 'bg-rose-500' };
+      : jumlahKegiatan === 0
+        ? { label: 'Belum Ada Kegiatan', textClass: 'text-slate-400', barClass: 'bg-slate-300' }
+        : persentaseKeberhasilan >= 90
+          ? { label: 'Sangat Berhasil', textClass: 'text-emerald-600', barClass: 'bg-emerald-500' }
+          : persentaseKeberhasilan >= 80
+            ? { label: 'Berhasil', textClass: 'text-teal-600', barClass: 'bg-teal-500' }
+            : persentaseKeberhasilan >= 65
+              ? { label: 'Cukup', textClass: 'text-amber-600', barClass: 'bg-amber-500' }
+              : { label: 'Perlu Pembinaan', textClass: 'text-rose-600', barClass: 'bg-rose-500' };
 
   return (
     <div className="space-y-6 md:space-y-8 animate-in fade-in duration-500 pb-12">
@@ -512,7 +678,7 @@ const KeagamaanDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Persentase Keberhasilan */}
+        {/* Persentase Partisipasi / Keberhasilan */}
         <div className="bg-teal-50/70 border border-teal-100 p-5 rounded-3xl shadow-xs relative overflow-hidden group hover:shadow-md transition-all">
           <div className="absolute -right-4 -bottom-4 w-24 h-24 bg-teal-200/40 rounded-full blur-2xl group-hover:scale-150 transition-transform duration-700"></div>
           <div className="relative flex items-center gap-4">
@@ -520,17 +686,26 @@ const KeagamaanDashboard: React.FC = () => {
               <Award size={22} />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] sm:text-[11px] font-bold text-slate-500 uppercase tracking-wider">Keberhasilan</p>
-              <p className="text-2xl xl:text-3xl font-black text-slate-800">{persentaseKeberhasilan.toFixed(1)}%</p>
+              <p className="text-[10px] sm:text-[11px] font-bold text-slate-500 uppercase tracking-wider">Keikutsertaan</p>
+              <p className="text-2xl xl:text-3xl font-black text-slate-800">
+                {jumlahKegiatan > 0 ? `${persentaseKeberhasilan.toFixed(2)}%` : '-'}
+              </p>
               <div className="w-full h-1.5 bg-white/90 rounded-full overflow-hidden mt-1.5">
                 <div
                   className={`h-full rounded-full transition-all duration-500 ${kategoriKeberhasilan.barClass}`}
-                  style={{ width: `${Math.min(100, Math.max(0, persentaseKeberhasilan))}%` }}
+                  style={{ width: `${Math.min(100, Math.max(0, jumlahKegiatan > 0 ? persentaseKeberhasilan : 0))}%` }}
                 />
               </div>
-              <p className={`text-[10px] font-extrabold uppercase mt-1 ${kategoriKeberhasilan.textClass}`}>
-                {kategoriKeberhasilan.label}
-              </p>
+              <div className="flex items-center justify-between gap-1 mt-1">
+                <p className={`text-[10px] font-extrabold uppercase ${kategoriKeberhasilan.textClass}`}>
+                  {kategoriKeberhasilan.label}
+                </p>
+                {jumlahKegiatan > 0 && (
+                  <p className="text-[10px] font-bold text-rose-600">
+                    Absen {persentaseKetidakhadiran.toFixed(2)}%
+                  </p>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -545,9 +720,9 @@ const KeagamaanDashboard: React.FC = () => {
             <div className="min-w-0">
               <p className="text-[10px] sm:text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Ketidakhadiran</p>
               <p className="text-2xl xl:text-3xl font-black text-slate-800">{stats.totalKetidakhadiran}</p>
-              {totalTercatat > 0 && (
+              {jumlahKegiatan > 0 && (
                 <p className="text-[10px] font-bold text-blue-600 mt-0.5">
-                  {persentaseKetidakhadiran.toFixed(1)}% dari {totalTercatat} catatan
+                  {persentaseKetidakhadiran.toFixed(2)}% · {jumlahKegiatan} kegiatan
                 </p>
               )}
             </div>
@@ -583,13 +758,103 @@ const KeagamaanDashboard: React.FC = () => {
         </div>
       </div>
 
+      {/* Rumus Perhitungan SIM-AGAMA (A, B, C) */}
+      <div className="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600 shrink-0">
+              <Calculator size={20} />
+            </div>
+            <div>
+              <h3 className="text-sm sm:text-base font-black text-slate-800">
+                Rumus Perhitungan SIM-AGAMA
+              </h3>
+              <p className="text-xs text-slate-500 font-medium">
+                Acuan harian ({stats.tanggalHarian || format(new Date(), 'yyyy-MM-dd')}) &amp; rata-rata periode ({jumlahKegiatan} pelaksanaan kegiatan)
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* A. Persentase partisipasi harian */}
+          <div className="rounded-2xl border border-emerald-100 bg-emerald-50/40 p-4 flex flex-col justify-between gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-xs font-black text-slate-800">A. Persentase partisipasi harian</p>
+              <span className="text-base font-black text-emerald-700 shrink-0">
+                {persentasePartisipasiHarian.toFixed(2)}%
+              </span>
+            </div>
+            <div className="flex items-center justify-center gap-2 bg-white border border-emerald-100 rounded-xl px-3 py-2 text-[11px] sm:text-xs font-semibold text-slate-700">
+              <span className="inline-flex flex-col items-center leading-tight">
+                <span className="border-b border-slate-700 pb-0.5 px-1 text-center">
+                  Jumlah siswa yang mengikuti ibadah
+                </span>
+                <span className="pt-0.5 px-1 text-center">
+                  Jumlah siswa sasaran kegiatan
+                </span>
+              </span>
+              <span className="font-bold">× 100%</span>
+            </div>
+            <p className="text-[11px] font-medium text-slate-500">
+              ({(stats.mengikutiHarian ?? 0).toLocaleString('id-ID')} ÷ {(stats.sasaranHarian ?? stats.totalSiswa).toLocaleString('id-ID')}) × 100% = {persentasePartisipasiHarian.toFixed(2)}%
+            </p>
+          </div>
+
+          {/* B. Persentase ketidakhadiran kegiatan */}
+          <div className="rounded-2xl border border-rose-100 bg-rose-50/40 p-4 flex flex-col justify-between gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-xs font-black text-slate-800">B. Persentase ketidakhadiran kegiatan</p>
+              <span className="text-base font-black text-rose-600 shrink-0">
+                {jumlahKegiatan > 0 ? `${persentaseKetidakhadiran.toFixed(2)}%` : `${persentaseKetidakhadiranHarian.toFixed(2)}%`}
+              </span>
+            </div>
+            <div className="flex items-center justify-center bg-white border border-rose-100 rounded-xl px-3 py-3 text-xs sm:text-sm font-bold text-slate-700">
+              100% − Persentase partisipasi
+            </div>
+            <p className="text-[11px] font-medium text-slate-500">
+              {jumlahKegiatan > 0
+                ? `Periode: 100% − ${persentaseKeberhasilan.toFixed(2)}% = ${persentaseKetidakhadiran.toFixed(2)}% (Harian: ${persentaseKetidakhadiranHarian.toFixed(2)}%)`
+                : `Harian: 100% − ${persentasePartisipasiHarian.toFixed(2)}% = ${persentaseKetidakhadiranHarian.toFixed(2)}%`}
+            </p>
+          </div>
+
+          {/* C. Rata-rata partisipasi selama satu periode */}
+          <div className="rounded-2xl border border-teal-100 bg-teal-50/40 p-4 flex flex-col justify-between gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-xs font-black text-slate-800">C. Rata-rata partisipasi selama satu periode</p>
+              <span className="text-base font-black text-teal-700 shrink-0">
+                {jumlahKegiatan > 0 ? `${persentaseKeberhasilan.toFixed(2)}%` : '-'}
+              </span>
+            </div>
+            <div className="flex items-center justify-center bg-white border border-teal-100 rounded-xl px-3 py-2 text-[11px] sm:text-xs font-semibold text-slate-700">
+              <span className="inline-flex flex-col items-center leading-tight">
+                <span className="border-b border-slate-700 pb-0.5 px-1 text-center">
+                  Total persentase partisipasi setiap kegiatan
+                </span>
+                <span className="pt-0.5 px-1 text-center">
+                  Jumlah pelaksanaan kegiatan
+                </span>
+              </span>
+            </div>
+            <p className="text-[11px] font-medium text-slate-500">
+              {jumlahKegiatan > 0
+                ? `${totalPersentasePeriode.toFixed(2)}% ÷ ${jumlahKegiatan} kegiatan = ${persentaseKeberhasilan.toFixed(2)}%`
+                : 'Belum ada pelaksanaan kegiatan tercatat pada periode ini'}
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Charts Section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 md:gap-8">
         {/* Participation Donut Chart */}
         <div className="bg-white p-6 sm:p-8 md:p-10 rounded-3xl md:rounded-[40px] shadow-xs border border-slate-100">
           <div className="mb-6">
-            <h3 className="text-lg sm:text-xl font-black text-slate-800 tracking-tight">Ketercapaian Kegiatan Hari Ini</h3>
-            <p className="text-xs sm:text-sm text-slate-400 font-medium mt-1">Persentase siswa yang mengikuti kegiatan keagamaan</p>
+            <h3 className="text-lg sm:text-xl font-black text-slate-800 tracking-tight">Ketercapaian Kegiatan Harian</h3>
+            <p className="text-xs sm:text-sm text-slate-400 font-medium mt-1">
+              Persentase siswa yang mengikuti ibadah ({stats.tanggalHarian || format(new Date(), 'yyyy-MM-dd')})
+            </p>
           </div>
           
           <div className="h-[280px] sm:h-[320px] w-full relative flex items-center justify-center">
@@ -612,8 +877,8 @@ const KeagamaanDashboard: React.FC = () => {
               </PieChart>
             </ResponsiveContainer>
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-              <span className="text-4xl sm:text-5xl font-black text-slate-800">{participationPercentage}%</span>
-              <span className="text-[10px] sm:text-xs font-black text-slate-400 uppercase tracking-widest mt-1">Hadir</span>
+              <span className="text-3xl sm:text-4xl font-black text-slate-800">{persentasePartisipasiHarian.toFixed(2)}%</span>
+              <span className="text-[10px] sm:text-xs font-black text-slate-400 uppercase tracking-widest mt-1">Mengikuti</span>
             </div>
           </div>
 
