@@ -2,8 +2,28 @@ import React, { useState, useEffect } from 'react';
 import { supabase, fetchAllSiswa } from '../../lib/supabase';
 import { TransaksiWithSiswa } from '../../types/sitelat';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
-import { Users, UserX, Clock, PhoneCall, Download, BarChart as BarChartIcon, ChevronDown, ChevronRight, FileText, Trophy, Star, TrendingUp } from 'lucide-react';
-import { format, subDays, parseISO, isAfter, isBefore, startOfDay, endOfDay } from 'date-fns';
+import { Users, UserX, Clock, PhoneCall, Download, BarChart as BarChartIcon, ChevronDown, ChevronRight, FileText, Trophy, Star, TrendingUp, Calculator } from 'lucide-react';
+import { format, subDays, parseISO, isAfter, isBefore, startOfDay, endOfDay, eachDayOfInterval } from 'date-fns';
+
+interface SitelatFormulaMetrics {
+  isSingleDay: boolean;
+  hariEfektifPeriode: number;
+  totalPersentaseTerlambatPeriode: number;
+  rataRataKeterlambatanPeriode: number;
+  rataRataKetepatanWaktuPeriode: number;
+  rataRataSiswaTerlambatPerHari: number;
+  rataRataSiswaTepatWaktuPerHari: number;
+  tanggalHarian: string;
+  isTanggalHarianEfektif: boolean;
+  terlambatHarianCount: number;
+  tepatWaktuHarianCount: number;
+  persentaseTerlambatHarian: number;
+  persentaseTepatWaktuHarian: number;
+  hariEfektif30Hari: number;
+  totalPersentaseTerlambat30Hari: number;
+  rataRataKeterlambatan30Hari: number;
+  rataRataKetepatanWaktu30Hari: number;
+}
 
 export default function Dashboard() {
   const [transaksi, setTransaksi] = useState<TransaksiWithSiswa[]>([]);
@@ -18,6 +38,25 @@ export default function Dashboard() {
   const [dateRange, setDateRange] = useState({
     start: format(new Date(), 'yyyy-MM-dd'),
     end: format(new Date(), 'yyyy-MM-dd')
+  });
+  const [formulaMetrics, setFormulaMetrics] = useState<SitelatFormulaMetrics>({
+    isSingleDay: true,
+    hariEfektifPeriode: 0,
+    totalPersentaseTerlambatPeriode: 0,
+    rataRataKeterlambatanPeriode: 0,
+    rataRataKetepatanWaktuPeriode: 0,
+    rataRataSiswaTerlambatPerHari: 0,
+    rataRataSiswaTepatWaktuPerHari: 0,
+    tanggalHarian: format(new Date(), 'yyyy-MM-dd'),
+    isTanggalHarianEfektif: true,
+    terlambatHarianCount: 0,
+    tepatWaktuHarianCount: 0,
+    persentaseTerlambatHarian: 0,
+    persentaseTepatWaktuHarian: 0,
+    hariEfektif30Hari: 0,
+    totalPersentaseTerlambat30Hari: 0,
+    rataRataKeterlambatan30Hari: 0,
+    rataRataKetepatanWaktu30Hari: 0
   });
 
   useEffect(() => {
@@ -49,8 +88,15 @@ export default function Dashboard() {
     setLoading(true);
     try {
       const today = format(new Date(), 'yyyy-MM-dd');
-      
-      // Fetch available periodes
+      const rangeStart = dateRange.start <= dateRange.end ? dateRange.start : dateRange.end;
+      const rangeEnd = dateRange.start <= dateRange.end ? dateRange.end : dateRange.start;
+      const thirtyDayStart = format(subDays(parseISO(rangeEnd), 29), 'yyyy-MM-dd');
+      const fetchStart = thirtyDayStart < rangeStart ? thirtyDayStart : rangeStart;
+
+      let activeSiswaList: any[] = [];
+      let allWindowTransaksi: TransaksiWithSiswa[] = [];
+      let todayLateIds: string[] = [];
+
       if (supabase) {
         const { data: siswaData } = await supabase.from('master_siswa').select('periode');
         if (siswaData && siswaData.length > 0) {
@@ -67,7 +113,8 @@ export default function Dashboard() {
         const sData = selectedPeriode === 'ALL'
           ? allValidSiswa
           : allValidSiswa.filter(s => (s.periode || '2026').toString().trim() === selectedPeriode);
-        
+
+        activeSiswaList = sData;
         setTotalSiswa(sData.length);
 
         // Fetch today's latecomers (unique students)
@@ -75,38 +122,44 @@ export default function Dashboard() {
           .from('transaksi_terlambat')
           .select('siswa_id')
           .eq('tanggal', today);
-        
-        const uniqueToday = new Set(todayData?.map(t => t.siswa_id)).size;
-        setTerlambatHariIni(uniqueToday);
 
-        // Fetch transactions for range
-        const { data: transData } = await supabase
-          .from('transaksi_terlambat')
-          .select(`*`)
-          .gte('tanggal', dateRange.start)
-          .lte('tanggal', dateRange.end)
-          .order('tanggal', { ascending: false })
-          .order('jam', { ascending: false });
+        const activeSiswaIds = new Set(sData.map(s => s.id));
+        todayLateIds = (todayData || [])
+          .map(t => t.siswa_id)
+          .filter(id => selectedPeriode === 'ALL' || activeSiswaIds.has(id));
+        setTerlambatHariIni(new Set(todayLateIds).size);
 
-        if (transData && sData) {
-          let joinedData = transData.map(t => ({
-            ...t,
-            siswa: sData.find(s => s.id === t.siswa_id) || { id: t.siswa_id, nama: 'Unknown', kelas: '-', periode: '2026' }
-          }));
-          if (selectedPeriode !== 'ALL') {
-            joinedData = joinedData.filter(t => (t.siswa?.periode || '2026') === selectedPeriode);
-          }
-          setTransaksi(joinedData as TransaksiWithSiswa[]);
+        // Paginated fetch for union of [rangeStart, rangeEnd] and 30-day rolling window
+        const pageSize = 1000;
+        let from = 0;
+        let hasMore = true;
+        let fetchedAll: any[] = [];
+        while (hasMore) {
+          const { data: transChunk, error } = await supabase
+            .from('transaksi_terlambat')
+            .select(`*`)
+            .gte('tanggal', fetchStart)
+            .lte('tanggal', rangeEnd)
+            .order('tanggal', { ascending: false })
+            .order('jam', { ascending: false })
+            .range(from, from + pageSize - 1);
 
-          // Calculate perfect classes today
-          const allUniqueClasses = Array.from(new Set(sData.map(s => s.kelas))).sort();
-          const lateSiswaIdsToday = new Set(todayData?.map(t => t.siswa_id));
-          const perfectClassesToday = allUniqueClasses.filter(kelas => {
-            const siswaInClass = sData.filter(s => s.kelas === kelas);
-            return !siswaInClass.some(s => lateSiswaIdsToday.has(s.id));
-          });
-          setPerfectClasses(perfectClassesToday);
+          if (error) throw error;
+          const chunk = transChunk || [];
+          fetchedAll = fetchedAll.concat(chunk);
+          hasMore = chunk.length === pageSize;
+          from += pageSize;
         }
+
+        const siswaById = new Map(sData.map(s => [s.id, s]));
+        let joinedAll = fetchedAll.map(t => ({
+          ...t,
+          siswa: siswaById.get(t.siswa_id) || { id: t.siswa_id, nama: 'Unknown', kelas: '-', periode: '2026' }
+        }));
+        if (selectedPeriode !== 'ALL') {
+          joinedAll = joinedAll.filter(t => (t.siswa?.periode || '2026') === selectedPeriode);
+        }
+        allWindowTransaksi = joinedAll as TransaksiWithSiswa[];
       } else {
         // Fallback to local storage
         const localSiswa = JSON.parse(localStorage.getItem('sitelat_siswa') || '[]');
@@ -118,36 +171,174 @@ export default function Dashboard() {
         const filteredLocalSiswa = selectedPeriode === 'ALL'
           ? localSiswa
           : localSiswa.filter((s: any) => (s.periode || '2026') === selectedPeriode);
+        activeSiswaList = filteredLocalSiswa;
         setTotalSiswa(filteredLocalSiswa.length);
 
         const localTrans = JSON.parse(localStorage.getItem('sitelat_transaksi') || '[]');
-        
-        const todayTrans = localTrans.filter((t: any) => t.tanggal === today);
-        const uniqueToday = new Set(todayTrans.map((t: any) => t.siswa_id)).size;
-        setTerlambatHariIni(uniqueToday);
+        const activeSiswaIds = new Set(filteredLocalSiswa.map((s: any) => s.id));
+        const todayTrans = localTrans.filter((t: any) => t.tanggal === today && (selectedPeriode === 'ALL' || activeSiswaIds.has(t.siswa_id)));
+        todayLateIds = todayTrans.map((t: any) => t.siswa_id);
+        setTerlambatHariIni(new Set(todayLateIds).size);
 
-        let filteredTrans = localTrans.filter((t: any) => 
-          t.tanggal >= dateRange.start && t.tanggal <= dateRange.end
-        ).map((t: any) => ({
-          ...t,
-          siswa: localSiswa.find((s: any) => s.id === t.id) || localSiswa.find((s: any) => s.id === t.siswa_id)
-        })).sort((a: any, b: any) => new Date(`${b.tanggal}T${b.jam}`).getTime() - new Date(`${a.tanggal}T${a.jam}`).getTime());
-        
+        const siswaById = new Map(filteredLocalSiswa.map((s: any) => [s.id, s]));
+        let filteredTrans = localTrans
+          .filter((t: any) => t.tanggal >= fetchStart && t.tanggal <= rangeEnd)
+          .map((t: any) => ({
+            ...t,
+            siswa: siswaById.get(t.siswa_id) || localSiswa.find((s: any) => s.id === t.siswa_id) || { id: t.siswa_id, nama: 'Unknown', kelas: '-', periode: '2026' }
+          }))
+          .sort((a: any, b: any) => new Date(`${b.tanggal}T${b.jam}`).getTime() - new Date(`${a.tanggal}T${a.jam}`).getTime());
+
         if (selectedPeriode !== 'ALL') {
           filteredTrans = filteredTrans.filter((t: any) => (t.siswa?.periode || '2026') === selectedPeriode);
         }
-
-        setTransaksi(filteredTrans);
-
-        // Calculate perfect classes today (local)
-        const allUniqueClasses = Array.from(new Set(filteredLocalSiswa.map((s: any) => s.kelas))).sort() as string[];
-        const lateSiswaIdsToday = new Set(todayTrans.map((t: any) => t.siswa_id));
-        const perfectClassesToday = allUniqueClasses.filter(kelas => {
-          const siswaInClass = filteredLocalSiswa.filter((s: any) => s.kelas === kelas);
-          return !siswaInClass.some((s: any) => lateSiswaIdsToday.has(s.id));
-        });
-        setPerfectClasses(perfectClassesToday);
+        allWindowTransaksi = filteredTrans as TransaksiWithSiswa[];
       }
+
+      // Selected dateRange transactions
+      const rangeTransaksi = allWindowTransaksi.filter(t => {
+        const tgl = String(t.tanggal || '').slice(0, 10);
+        return tgl >= rangeStart && tgl <= rangeEnd;
+      });
+      setTransaksi(rangeTransaksi);
+
+      // Calculate perfect classes today
+      const allUniqueClasses = Array.from(new Set(activeSiswaList.map((s: any) => s.kelas))).sort() as string[];
+      const lateSiswaIdsToday = new Set(todayLateIds);
+      const perfectClassesToday = allUniqueClasses.filter(kelas => {
+        const siswaInClass = activeSiswaList.filter((s: any) => s.kelas === kelas);
+        return !siswaInClass.some((s: any) => lateSiswaIdsToday.has(s.id));
+      });
+      setPerfectClasses(perfectClassesToday);
+
+      // Fetch holidays from kalender_belajar for effective school days calculation
+      const holidaySet = new Set<string>();
+      try {
+        if (supabase) {
+          const { data: calData } = await supabase
+            .from('kalender_belajar')
+            .select('tanggal, libur')
+            .eq('libur', true)
+            .gte('tanggal', fetchStart)
+            .lte('tanggal', rangeEnd);
+          if (calData) {
+            calData.forEach((c: any) => {
+              if (c.tanggal) holidaySet.add(String(c.tanggal).slice(0, 10));
+            });
+          }
+        } else {
+          const localCal = JSON.parse(localStorage.getItem('kalender_belajar') || '[]');
+          localCal.forEach((c: any) => {
+            const tgl = String(c.tanggal || '').slice(0, 10);
+            if (c.libur && tgl >= fetchStart && tgl <= rangeEnd) {
+              holidaySet.add(tgl);
+            }
+          });
+        }
+      } catch (calErr) {
+        console.warn('Gagal memuat kalender_belajar, menggunakan pengecualian hari Minggu:', calErr);
+      }
+
+      // Group unique late students per day across fetchStart..rangeEnd
+      const lateStudentsByDate = new Map<string, Set<string>>();
+      allWindowTransaksi.forEach(t => {
+        const tgl = String(t.tanggal || '').slice(0, 10);
+        if (!tgl) return;
+        if (!lateStudentsByDate.has(tgl)) {
+          lateStudentsByDate.set(tgl, new Set<string>());
+        }
+        lateStudentsByDate.get(tgl)!.add(String(t.siswa_id));
+      });
+
+      const wajibHadirPerHari = activeSiswaList.length;
+
+      // Helper to compute effective school days with complete data (excluding Sunday, libur, and future days when range includes today)
+      const getEffectiveDays = (startStr: string, endStr: string): string[] => {
+        const cappedEnd = endStr > today && startStr <= today ? today : endStr;
+        if (startStr > cappedEnd) return [];
+        try {
+          return eachDayOfInterval({ start: parseISO(startStr), end: parseISO(cappedEnd) })
+            .filter(day => {
+              const dStr = format(day, 'yyyy-MM-dd');
+              return day.getDay() !== 0 && !holidaySet.has(dStr);
+            })
+            .map(day => format(day, 'yyyy-MM-dd'));
+        } catch {
+          return [];
+        }
+      };
+
+      const computeRangeStats = (effectiveDays: string[]) => {
+        if (effectiveDays.length === 0 || wajibHadirPerHari === 0) {
+          return {
+            hariEfektif: effectiveDays.length,
+            totalPersentaseTerlambat: 0,
+            rataRataKeterlambatan: 0,
+            rataRataKetepatanWaktu: 0,
+            rataRataTerlambatSiswa: 0,
+            rataRataTepatWaktuSiswa: wajibHadirPerHari
+          };
+        }
+        let sumDailyLatePct = 0;
+        let sumDailyLateCount = 0;
+        effectiveDays.forEach(dStr => {
+          const lateCount = lateStudentsByDate.get(dStr)?.size || 0;
+          const dailyLatePct = Math.min(100, (lateCount / wajibHadirPerHari) * 100);
+          sumDailyLatePct += dailyLatePct;
+          sumDailyLateCount += lateCount;
+        });
+        const avgLatePct = sumDailyLatePct / effectiveDays.length;
+        const avgOnTimePct = Math.max(0, 100 - avgLatePct);
+        const avgLateCount = sumDailyLateCount / effectiveDays.length;
+        const avgOnTimeCount = Math.max(0, Math.round(wajibHadirPerHari - avgLateCount));
+        return {
+          hariEfektif: effectiveDays.length,
+          totalPersentaseTerlambat: sumDailyLatePct,
+          rataRataKeterlambatan: avgLatePct,
+          rataRataKetepatanWaktu: avgOnTimePct,
+          rataRataTerlambatSiswa: Math.round(avgLateCount),
+          rataRataTepatWaktuSiswa: avgOnTimeCount
+        };
+      };
+
+      // A & B: Daily metrics for reference day (rangeEnd)
+      const refDayDate = parseISO(rangeEnd);
+      const isTanggalHarianEfektif = refDayDate.getDay() !== 0 && !holidaySet.has(rangeEnd);
+      const terlambatHarianCount = lateStudentsByDate.get(rangeEnd)?.size || 0;
+      const tepatWaktuHarianCount = Math.max(0, wajibHadirPerHari - terlambatHarianCount);
+      const persentaseTerlambatHarian =
+        wajibHadirPerHari > 0 ? Math.min(100, (terlambatHarianCount / wajibHadirPerHari) * 100) : 0;
+      const persentaseTepatWaktuHarian =
+        wajibHadirPerHari > 0 ? Math.max(0, (tepatWaktuHarianCount / wajibHadirPerHari) * 100) : 0;
+
+      // Selected dateRange metrics
+      const isSingleDay = rangeStart === rangeEnd;
+      const effectiveDaysPeriode = getEffectiveDays(rangeStart, rangeEnd);
+      const periodeStats = computeRangeStats(effectiveDaysPeriode);
+
+      // C & D: Rolling 30-day metrics ending on rangeEnd
+      const effectiveDays30 = getEffectiveDays(thirtyDayStart, rangeEnd);
+      const rolling30Stats = computeRangeStats(effectiveDays30);
+
+      setFormulaMetrics({
+        isSingleDay,
+        hariEfektifPeriode: periodeStats.hariEfektif,
+        totalPersentaseTerlambatPeriode: periodeStats.totalPersentaseTerlambat,
+        rataRataKeterlambatanPeriode: periodeStats.rataRataKeterlambatan,
+        rataRataKetepatanWaktuPeriode: periodeStats.rataRataKetepatanWaktu,
+        rataRataSiswaTerlambatPerHari: periodeStats.rataRataTerlambatSiswa,
+        rataRataSiswaTepatWaktuPerHari: periodeStats.rataRataTepatWaktuSiswa,
+        tanggalHarian: rangeEnd,
+        isTanggalHarianEfektif,
+        terlambatHarianCount,
+        tepatWaktuHarianCount,
+        persentaseTerlambatHarian,
+        persentaseTepatWaktuHarian,
+        hariEfektif30Hari: rolling30Stats.hariEfektif,
+        totalPersentaseTerlambat30Hari: rolling30Stats.totalPersentaseTerlambat,
+        rataRataKeterlambatan30Hari: rolling30Stats.rataRataKeterlambatan,
+        rataRataKetepatanWaktu30Hari: rolling30Stats.rataRataKetepatanWaktu
+      });
     } catch (error) {
       console.error('Error fetching dashboard data:', error);
     } finally {
@@ -183,19 +374,27 @@ export default function Dashboard() {
     .sort((a, b) => b.count - a.count);
 
   const uniqueTerlambatCount = new Set(transaksi.map(t => t.siswa_id)).size;
-  const tepatWaktuCount = Math.max(0, totalSiswa - uniqueTerlambatCount);
-  const persentaseKeberhasilan = totalSiswa > 0 ? (tepatWaktuCount / totalSiswa) * 100 : 0;
-  const persentaseTerlambat = totalSiswa > 0 ? Math.min(100, (uniqueTerlambatCount / totalSiswa) * 100) : 0;
+  const tepatWaktuCount = formulaMetrics.isSingleDay
+    ? formulaMetrics.tepatWaktuHarianCount
+    : formulaMetrics.rataRataSiswaTepatWaktuPerHari;
+  const persentaseTerlambat = formulaMetrics.isSingleDay
+    ? formulaMetrics.persentaseTerlambatHarian
+    : formulaMetrics.rataRataKeterlambatanPeriode;
+  const persentaseKeberhasilan = formulaMetrics.isSingleDay
+    ? formulaMetrics.persentaseTepatWaktuHarian
+    : formulaMetrics.rataRataKetepatanWaktuPeriode;
   const kategoriKeberhasilan =
     totalSiswa === 0
       ? { label: 'Belum Ada Data', textClass: 'text-slate-400', barClass: 'bg-slate-300' }
-      : persentaseKeberhasilan >= 95
-        ? { label: 'Sangat Berhasil', textClass: 'text-emerald-600', barClass: 'bg-emerald-500' }
-        : persentaseKeberhasilan >= 85
-          ? { label: 'Berhasil', textClass: 'text-teal-600', barClass: 'bg-teal-500' }
-          : persentaseKeberhasilan >= 70
-            ? { label: 'Cukup', textClass: 'text-amber-600', barClass: 'bg-amber-500' }
-            : { label: 'Perlu Pembinaan', textClass: 'text-rose-600', barClass: 'bg-rose-500' };
+      : formulaMetrics.hariEfektifPeriode === 0
+        ? { label: 'Hari Libur', textClass: 'text-slate-500', barClass: 'bg-slate-300' }
+        : persentaseKeberhasilan >= 95
+          ? { label: 'Sangat Berhasil', textClass: 'text-emerald-600', barClass: 'bg-emerald-500' }
+          : persentaseKeberhasilan >= 85
+            ? { label: 'Berhasil', textClass: 'text-teal-600', barClass: 'bg-teal-500' }
+            : persentaseKeberhasilan >= 70
+              ? { label: 'Cukup', textClass: 'text-amber-600', barClass: 'bg-amber-500' }
+              : { label: 'Perlu Pembinaan', textClass: 'text-rose-600', barClass: 'bg-rose-500' };
 
   // Calculate late students per class for the bar chart
   const classLateCounts = transaksi.reduce((acc, t) => {
@@ -312,6 +511,7 @@ export default function Dashboard() {
             <div className="min-w-0">
               <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Total Siswa</p>
               <p className="text-2xl xl:text-3xl font-black text-slate-800">{totalSiswa}</p>
+              <p className="text-[10px] font-bold text-violet-500 mt-0.5">Wajib hadir / hari</p>
             </div>
           </div>
         </div>
@@ -325,8 +525,14 @@ export default function Dashboard() {
             </div>
             <div className="min-w-0">
               <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Terlambat</p>
-              <p className="text-2xl xl:text-3xl font-black text-slate-800">{uniqueTerlambatCount}</p>
-              <p className="text-[10px] font-bold text-rose-500 mt-0.5">{persentaseTerlambat.toFixed(1)}% siswa</p>
+              <p className="text-2xl xl:text-3xl font-black text-slate-800">
+                {formulaMetrics.isSingleDay ? formulaMetrics.terlambatHarianCount : uniqueTerlambatCount}
+              </p>
+              <p className="text-[10px] font-bold text-rose-500 mt-0.5">
+                {formulaMetrics.hariEfektifPeriode > 0
+                  ? `${persentaseTerlambat.toFixed(2)}% ${formulaMetrics.isSingleDay ? 'harian' : 'rata-rata/hari'}`
+                  : 'Hari libur'}
+              </p>
             </div>
           </div>
         </div>
@@ -339,9 +545,15 @@ export default function Dashboard() {
               <Clock size={22} />
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Tepat Waktu</p>
+              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                {formulaMetrics.isSingleDay ? 'Tepat Waktu' : 'Rata-Rata Tepat'}
+              </p>
               <p className="text-2xl xl:text-3xl font-black text-slate-800">{tepatWaktuCount}</p>
-              <p className="text-[10px] font-bold text-emerald-600 mt-0.5">{persentaseKeberhasilan.toFixed(1)}% siswa</p>
+              <p className="text-[10px] font-bold text-emerald-600 mt-0.5">
+                {formulaMetrics.hariEfektifPeriode > 0
+                  ? `${persentaseKeberhasilan.toFixed(2)}% ${formulaMetrics.isSingleDay ? 'harian' : 'rata-rata/hari'}`
+                  : '0 hari efektif'}
+              </p>
             </div>
           </div>
         </div>
@@ -354,9 +566,11 @@ export default function Dashboard() {
               <TrendingUp size={22} />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Keberhasilan</p>
+              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Ketepatan Waktu</p>
               <div className="flex items-baseline gap-1.5">
-                <p className="text-2xl xl:text-3xl font-black text-slate-800">{persentaseKeberhasilan.toFixed(1)}%</p>
+                <p className="text-2xl xl:text-3xl font-black text-slate-800">
+                  {formulaMetrics.hariEfektifPeriode > 0 ? `${persentaseKeberhasilan.toFixed(2)}%` : '-'}
+                </p>
               </div>
               <div className="w-full h-1.5 bg-white/80 rounded-full overflow-hidden mt-1.5">
                 <div
@@ -364,9 +578,16 @@ export default function Dashboard() {
                   style={{ width: `${Math.min(100, Math.max(0, persentaseKeberhasilan))}%` }}
                 />
               </div>
-              <p className={`text-[10px] font-extrabold uppercase mt-1 ${kategoriKeberhasilan.textClass}`}>
-                {kategoriKeberhasilan.label}
-              </p>
+              <div className="flex items-center justify-between gap-1 mt-1">
+                <p className={`text-[10px] font-extrabold uppercase ${kategoriKeberhasilan.textClass}`}>
+                  {kategoriKeberhasilan.label}
+                </p>
+                {formulaMetrics.hariEfektifPeriode > 0 && (
+                  <p className="text-[10px] font-bold text-rose-600">
+                    Telat {persentaseTerlambat.toFixed(2)}%
+                  </p>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -382,6 +603,129 @@ export default function Dashboard() {
               <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Panggilan Ortu</p>
               <p className="text-2xl xl:text-3xl font-black text-slate-800">{frequentLatecomers.length}</p>
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Rumus Perhitungan Si-Telat (A, B, C, D) */}
+      <div className="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-teal-50 border border-teal-100 flex items-center justify-center text-teal-600 shrink-0">
+              <Calculator size={20} />
+            </div>
+            <div>
+              <h3 className="text-sm sm:text-base font-black text-slate-800">
+                Rumus Perhitungan Si-Telat
+              </h3>
+              <p className="text-xs text-slate-500 font-medium">
+                Acuan harian ({formulaMetrics.tanggalHarian}) &amp; rata-rata 30 hari efektif ({formulaMetrics.hariEfektif30Hari} hari efektif)
+              </p>
+            </div>
+          </div>
+          {!formulaMetrics.isSingleDay && formulaMetrics.hariEfektifPeriode > 0 && (
+            <div className="text-[11px] font-bold text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5">
+              Rentang terpilih ({formulaMetrics.hariEfektifPeriode} hari efektif): Telat{' '}
+              <span className="text-rose-600">{formulaMetrics.rataRataKeterlambatanPeriode.toFixed(2)}%</span> · Tepat Waktu{' '}
+              <span className="text-teal-700">{formulaMetrics.rataRataKetepatanWaktuPeriode.toFixed(2)}%</span>
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* A. Persentase siswa terlambat harian */}
+          <div className="rounded-2xl border border-rose-100 bg-rose-50/40 p-4 flex flex-col justify-between gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-xs font-black text-slate-800">A. Persentase siswa terlambat harian</p>
+              <span className="text-base font-black text-rose-600 shrink-0">
+                {formulaMetrics.isTanggalHarianEfektif ? `${formulaMetrics.persentaseTerlambatHarian.toFixed(2)}%` : '-'}
+              </span>
+            </div>
+            <div className="flex items-center justify-center gap-2 bg-white border border-rose-100 rounded-xl px-3 py-2 text-[11px] sm:text-xs font-semibold text-slate-700">
+              <span className="inline-flex flex-col items-center leading-tight">
+                <span className="border-b border-slate-700 pb-0.5 px-1 text-center">
+                  Jumlah siswa terlambat per hari
+                </span>
+                <span className="pt-0.5 px-1 text-center">
+                  Jumlah siswa wajib hadir per hari
+                </span>
+              </span>
+              <span className="font-bold">× 100%</span>
+            </div>
+            <p className="text-[11px] font-medium text-slate-500">
+              {formulaMetrics.isTanggalHarianEfektif
+                ? `(${formulaMetrics.terlambatHarianCount} ÷ ${totalSiswa}) × 100% = ${formulaMetrics.persentaseTerlambatHarian.toFixed(2)}%`
+                : `Tanggal ${formulaMetrics.tanggalHarian} merupakan hari libur / non-efektif`}
+            </p>
+          </div>
+
+          {/* B. Persentase siswa tepat waktu harian */}
+          <div className="rounded-2xl border border-emerald-100 bg-emerald-50/40 p-4 flex flex-col justify-between gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-xs font-black text-slate-800">B. Persentase siswa tepat waktu harian</p>
+              <span className="text-base font-black text-emerald-600 shrink-0">
+                {formulaMetrics.isTanggalHarianEfektif ? `${formulaMetrics.persentaseTepatWaktuHarian.toFixed(2)}%` : '-'}
+              </span>
+            </div>
+            <div className="flex items-center justify-center gap-2 bg-white border border-emerald-100 rounded-xl px-3 py-2 text-[11px] sm:text-xs font-semibold text-slate-700">
+              <span className="inline-flex flex-col items-center leading-tight">
+                <span className="border-b border-slate-700 pb-0.5 px-1 text-center">
+                  Jumlah siswa tepat waktu per hari
+                </span>
+                <span className="pt-0.5 px-1 text-center">
+                  Jumlah siswa wajib hadir per hari
+                </span>
+              </span>
+              <span className="font-bold">× 100%</span>
+            </div>
+            <p className="text-[11px] font-medium text-slate-500">
+              {formulaMetrics.isTanggalHarianEfektif
+                ? `(${formulaMetrics.tepatWaktuHarianCount} ÷ ${totalSiswa}) × 100% = ${formulaMetrics.persentaseTepatWaktuHarian.toFixed(2)}%`
+                : `Tanggal ${formulaMetrics.tanggalHarian} merupakan hari libur / non-efektif`}
+            </p>
+          </div>
+
+          {/* C. Rata-rata keterlambatan selama 30 hari */}
+          <div className="rounded-2xl border border-amber-100 bg-amber-50/40 p-4 flex flex-col justify-between gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-xs font-black text-slate-800">C. Rata-rata keterlambatan selama 30 hari</p>
+              <span className="text-base font-black text-amber-700 shrink-0">
+                {formulaMetrics.hariEfektif30Hari > 0 ? `${formulaMetrics.rataRataKeterlambatan30Hari.toFixed(2)}%` : '-'}
+              </span>
+            </div>
+            <div className="flex items-center justify-center bg-white border border-amber-100 rounded-xl px-3 py-2 text-[11px] sm:text-xs font-semibold text-slate-700">
+              <span className="inline-flex flex-col items-center leading-tight">
+                <span className="border-b border-slate-700 pb-0.5 px-1 text-center">
+                  Total persentase terlambat harian
+                </span>
+                <span className="pt-0.5 px-1 text-center">
+                  Jumlah hari efektif dengan data lengkap
+                </span>
+              </span>
+            </div>
+            <p className="text-[11px] font-medium text-slate-500">
+              {formulaMetrics.hariEfektif30Hari > 0
+                ? `${formulaMetrics.totalPersentaseTerlambat30Hari.toFixed(2)}% ÷ ${formulaMetrics.hariEfektif30Hari} hari efektif = ${formulaMetrics.rataRataKeterlambatan30Hari.toFixed(2)}%`
+                : 'Belum ada hari efektif pada rentang 30 hari terakhir'}
+            </p>
+          </div>
+
+          {/* D. Rata-rata ketepatan waktu */}
+          <div className="rounded-2xl border border-teal-100 bg-teal-50/40 p-4 flex flex-col justify-between gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-xs font-black text-slate-800">D. Rata-rata ketepatan waktu</p>
+              <span className="text-base font-black text-teal-700 shrink-0">
+                {formulaMetrics.hariEfektif30Hari > 0 ? `${formulaMetrics.rataRataKetepatanWaktu30Hari.toFixed(2)}%` : '-'}
+              </span>
+            </div>
+            <div className="flex items-center justify-center bg-white border border-teal-100 rounded-xl px-3 py-3 text-xs sm:text-sm font-bold text-slate-700">
+              100% − Rata-rata keterlambatan
+            </div>
+            <p className="text-[11px] font-medium text-slate-500">
+              {formulaMetrics.hariEfektif30Hari > 0
+                ? `100% − ${formulaMetrics.rataRataKeterlambatan30Hari.toFixed(2)}% = ${formulaMetrics.rataRataKetepatanWaktu30Hari.toFixed(2)}%`
+                : 'Belum ada hari efektif pada rentang 30 hari terakhir'}
+            </p>
           </div>
         </div>
       </div>

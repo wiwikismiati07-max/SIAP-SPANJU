@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { supabase, fetchAllSiswa } from '../../lib/supabase';
 import { IzinWithSiswa } from '../../types/izinsiswa';
-import { Users, UserCheck, AlertTriangle, Clock, BarChart3, TrendingUp, FileText, ChevronDown, ChevronRight, Download, Award } from 'lucide-react';
-import { format, startOfMonth, endOfMonth, parseISO, subMonths } from 'date-fns';
+import { Users, UserCheck, AlertTriangle, Clock, BarChart3, TrendingUp, FileText, ChevronDown, ChevronRight, Download, Award, Calculator } from 'lucide-react';
+import { format, startOfMonth, endOfMonth, parseISO, subMonths, eachDayOfInterval } from 'date-fns';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from 'recharts';
 
 export default function DashboardIzin() {
@@ -21,7 +21,10 @@ export default function DashboardIzin() {
     disetujui: 0,
     ditolak: 0,
     totalSiswa: 0,
-    siswaMasuk: 0
+    siswaMasuk: 0,
+    hariEfektif: 0,
+    totalKetidakhadiranSiswaHari: 0,
+    totalKesempatanHadir: 0
   });
   const [expandedItems, setExpandedItems] = useState<string[]>([]);
 
@@ -78,32 +81,49 @@ export default function DashboardIzin() {
         }
       }
 
+      // Normalize date range so start <= end
+      const rangeStart = dateRange.start <= dateRange.end ? dateRange.start : dateRange.end;
+      const rangeEnd = dateRange.start <= dateRange.end ? dateRange.end : dateRange.start;
+
       // Fetch data for the trend (last 6 months from end date)
-      const trendStart = format(subMonths(parseISO(dateRange.end), 5), 'yyyy-MM-dd');
-      const fetchStart = trendStart < dateRange.start ? trendStart : dateRange.start;
-      const end = dateRange.end;
+      const trendStart = format(subMonths(parseISO(rangeEnd), 5), 'yyyy-MM-dd');
+      const fetchStart = trendStart < rangeStart ? trendStart : rangeStart;
+      const end = rangeEnd;
 
       let allData: any[] = [];
 
       if (supabase) {
-        const { data: fetchedData, error } = await supabase
-          .from('izin_siswa')
-          .select(`
-            *,
-            siswa:siswa_id (
-              nama,
-              kelas,
-              periode
-            )
-          `)
-          .gte('tanggal_mulai', fetchStart)
-          .lte('tanggal_mulai', end);
+        const pageSize = 1000;
+        let from = 0;
+        let hasMore = true;
+        while (hasMore) {
+          const { data: fetchedData, error } = await supabase
+            .from('izin_siswa')
+            .select(`
+              *,
+              siswa:siswa_id (
+                nama,
+                kelas,
+                periode
+              )
+            `)
+            .lte('tanggal_mulai', end)
+            .or(`tanggal_selesai.gte.${fetchStart},tanggal_mulai.gte.${fetchStart}`)
+            .range(from, from + pageSize - 1);
 
-        if (error) throw error;
-        allData = fetchedData || [];
+          if (error) throw error;
+          const chunk = fetchedData || [];
+          allData = allData.concat(chunk);
+          hasMore = chunk.length === pageSize;
+          from += pageSize;
+        }
       } else {
         const localData = JSON.parse(localStorage.getItem('izinsiswa_data') || '[]');
-        allData = localData.filter((d: any) => d.tanggal_mulai >= fetchStart && d.tanggal_mulai <= end);
+        allData = localData.filter((d: any) => {
+          const dStart = String(d.tanggal_mulai || '').slice(0, 10);
+          const dEnd = String(d.tanggal_selesai || d.tanggal_mulai || '').slice(0, 10);
+          return dStart <= end && dEnd >= fetchStart;
+        });
       }
 
       // Filter by selectedPeriode if not ALL
@@ -120,20 +140,105 @@ export default function DashboardIzin() {
         : allValidSiswa.filter(s => (s.periode || '2026').toString().trim() === selectedPeriode);
       const totalSiswaCount = sDataForPeriode.length;
 
-      // Selected range stats
-      const filteredData = allData.filter(d => d.tanggal_mulai >= dateRange.start && d.tanggal_mulai <= dateRange.end);
+      // Fetch holidays from kalender_belajar for effective school days calculation
+      const holidaySet = new Set<string>();
+      try {
+        if (supabase) {
+          const { data: calData } = await supabase
+            .from('kalender_belajar')
+            .select('tanggal, libur')
+            .eq('libur', true)
+            .gte('tanggal', rangeStart)
+            .lte('tanggal', rangeEnd);
+          if (calData) {
+            calData.forEach((c: any) => {
+              if (c.tanggal) holidaySet.add(String(c.tanggal).slice(0, 10));
+            });
+          }
+        } else {
+          const localCal = JSON.parse(localStorage.getItem('kalender_belajar') || '[]');
+          localCal.forEach((c: any) => {
+            const tgl = String(c.tanggal || '').slice(0, 10);
+            if (c.libur && tgl >= rangeStart && tgl <= rangeEnd) {
+              holidaySet.add(tgl);
+            }
+          });
+        }
+      } catch (calErr) {
+        console.warn('Gagal memuat kalender_belajar, menggunakan pengecualian hari Minggu:', calErr);
+      }
 
-      // Calculate Attendance within Period
-      const uniqueAbsenteesInRange = new Set(filteredData.filter(d => d.status === 'Disetujui').map(d => d.siswa_id)).size;
-      const avgSiswaMasuk = Math.max(0, totalSiswaCount - uniqueAbsenteesInRange);
+      // Effective school days in [rangeStart, rangeEnd] (non-Sunday and not marked libur)
+      const effectiveDateSet = new Set<string>();
+      try {
+        const allDaysInRange = eachDayOfInterval({
+          start: parseISO(rangeStart),
+          end: parseISO(rangeEnd)
+        });
+        allDaysInRange.forEach((day) => {
+          const dateStr = format(day, 'yyyy-MM-dd');
+          if (day.getDay() !== 0 && !holidaySet.has(dateStr)) {
+            effectiveDateSet.add(dateStr);
+          }
+        });
+      } catch {
+        // fallback if date parse fails
+      }
+
+      const hariEfektif = effectiveDateSet.size;
+      const totalKesempatanHadir = totalSiswaCount * hariEfektif;
+
+      // Selected range stats (records overlapping [rangeStart, rangeEnd])
+      const filteredData = allData.filter((d: any) => {
+        const dStart = String(d.tanggal_mulai || '').slice(0, 10);
+        const dEnd = String(d.tanggal_selesai || d.tanggal_mulai || '').slice(0, 10);
+        return dStart <= rangeEnd && dEnd >= rangeStart;
+      });
+
+      // Calculate Total ketidakhadiran siswa-hari (unique student × effective school day pairs)
+      const absentStudentDays = new Set<string>();
+      const approvedInRange = filteredData.filter((d: any) => d.status === 'Disetujui');
+      approvedInRange.forEach((d: any) => {
+        const dStartStr = String(d.tanggal_mulai || '').slice(0, 10);
+        const dEndStr = String(d.tanggal_selesai || d.tanggal_mulai || '').slice(0, 10);
+        if (!dStartStr) return;
+
+        const clampedStart = dStartStr < rangeStart ? rangeStart : dStartStr;
+        const clampedEnd = dEndStr > rangeEnd ? rangeEnd : dEndStr;
+        if (clampedStart > clampedEnd) return;
+
+        try {
+          const days = eachDayOfInterval({
+            start: parseISO(clampedStart),
+            end: parseISO(clampedEnd)
+          });
+          days.forEach((day) => {
+            const dayStr = format(day, 'yyyy-MM-dd');
+            if (effectiveDateSet.has(dayStr)) {
+              absentStudentDays.add(`${d.siswa_id || d.id}__${dayStr}`);
+            }
+          });
+        } catch {
+          // ignore invalid dates
+        }
+      });
+
+      const totalKetidakhadiranSiswaHari = absentStudentDays.size;
+      const avgSiswaMasuk =
+        hariEfektif > 0
+          ? Math.max(0, Math.round(totalSiswaCount - totalKetidakhadiranSiswaHari / hariEfektif))
+          : totalSiswaCount;
 
       setStats({
         totalIzin: filteredData.length,
         menunggu: filteredData.filter((d: any) => d.status === 'Menunggu').length,
-        disetujui: filteredData.filter((d: any) => d.status === 'Disetujui').length,
+        disetujui: approvedInRange.length,
         ditolak: filteredData.filter((d: any) => d.status === 'Ditolak').length,
         totalSiswa: totalSiswaCount,
-        siswaMasuk: avgSiswaMasuk
+        siswaMasuk: avgSiswaMasuk,
+        hariEfektif,
+        totalKetidakhadiranSiswaHari,
+        totalKesempatanHadir
       });
 
     } catch (error: any) {
@@ -145,7 +250,13 @@ export default function DashboardIzin() {
   };
 
   // Chart Data Calculations
-  const filteredData = data.filter(d => d.tanggal_mulai >= dateRange.start && d.tanggal_mulai <= dateRange.end && d.status === 'Disetujui');
+  const normalizedRangeStart = dateRange.start <= dateRange.end ? dateRange.start : dateRange.end;
+  const normalizedRangeEnd = dateRange.start <= dateRange.end ? dateRange.end : dateRange.start;
+  const filteredData = data.filter((d) => {
+    const dStart = String(d.tanggal_mulai || '').slice(0, 10);
+    const dEnd = String(d.tanggal_selesai || d.tanggal_mulai || '').slice(0, 10);
+    return dStart <= normalizedRangeEnd && dEnd >= normalizedRangeStart && d.status === 'Disetujui';
+  });
 
   const statsPerKelas = KELAS_OPTIONS.map(kelas => ({
     name: kelas,
@@ -250,18 +361,28 @@ export default function DashboardIzin() {
   const COLORS = ['#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#ec4899'];
   const nihilClasses = KELAS_OPTIONS.filter(kelas => !groupedPeriodAbsentees[kelas]);
 
-  const persentaseKeberhasilan = stats.totalSiswa > 0 ? (stats.siswaMasuk / stats.totalSiswa) * 100 : 0;
-  const persentaseIzinDisetujui = stats.totalSiswa > 0 ? Math.min(100, (stats.disetujui / stats.totalSiswa) * 100) : 0;
+  // Rumus Ketidakhadiran = (Total ketidakhadiran siswa-hari / Total kesempatan hadir siswa-hari) × 100%
+  // Keberhasilan (Kehadiran) = 100% - Ketidakhadiran
+  const persentaseKetidakhadiran =
+    stats.totalKesempatanHadir > 0
+      ? Math.min(100, (stats.totalKetidakhadiranSiswaHari / stats.totalKesempatanHadir) * 100)
+      : 0;
+  const persentaseKeberhasilan =
+    stats.totalKesempatanHadir > 0
+      ? Math.max(0, 100 - persentaseKetidakhadiran)
+      : 0;
   const kategoriKeberhasilan =
     stats.totalSiswa === 0
       ? { label: 'Belum Ada Data', textClass: 'text-slate-400', barClass: 'bg-slate-300' }
-      : persentaseKeberhasilan >= 95
-        ? { label: 'Sangat Berhasil', textClass: 'text-emerald-600', barClass: 'bg-emerald-500' }
-        : persentaseKeberhasilan >= 85
-          ? { label: 'Berhasil', textClass: 'text-teal-600', barClass: 'bg-teal-500' }
-          : persentaseKeberhasilan >= 70
-            ? { label: 'Cukup', textClass: 'text-amber-600', barClass: 'bg-amber-500' }
-            : { label: 'Perlu Perhatian', textClass: 'text-rose-600', barClass: 'bg-rose-500' };
+      : stats.hariEfektif === 0
+        ? { label: 'Hari Libur', textClass: 'text-slate-500', barClass: 'bg-slate-300' }
+        : persentaseKeberhasilan >= 95
+          ? { label: 'Sangat Berhasil', textClass: 'text-emerald-600', barClass: 'bg-emerald-500' }
+          : persentaseKeberhasilan >= 85
+            ? { label: 'Berhasil', textClass: 'text-teal-600', barClass: 'bg-teal-500' }
+            : persentaseKeberhasilan >= 70
+              ? { label: 'Cukup', textClass: 'text-amber-600', barClass: 'bg-amber-500' }
+              : { label: 'Perlu Perhatian', textClass: 'text-rose-600', barClass: 'bg-rose-500' };
 
   if (loading) {
     return (
@@ -356,9 +477,13 @@ export default function DashboardIzin() {
             <UserCheck size={24} />
           </div>
           <div className="z-10 min-w-0">
-            <p className="text-[10px] font-black text-blue-400 uppercase tracking-[0.15em] mb-1">Siswa Hadir</p>
+            <p className="text-[10px] font-black text-blue-400 uppercase tracking-[0.15em] mb-1">
+              {stats.hariEfektif > 1 ? 'Rata-Rata Hadir' : 'Siswa Hadir'}
+            </p>
             <p className="text-2xl xl:text-3xl font-black text-blue-900 leading-none">{stats.siswaMasuk}</p>
-            <p className="text-[10px] font-bold text-blue-600 mt-1">{persentaseKeberhasilan.toFixed(1)}% hadir</p>
+            <p className="text-[10px] font-bold text-blue-600 mt-1">
+              {stats.hariEfektif > 0 ? `${persentaseKeberhasilan.toFixed(2)}% hadir` : '0 hari efektif'}
+            </p>
           </div>
         </div>
 
@@ -370,16 +495,25 @@ export default function DashboardIzin() {
           </div>
           <div className="z-10 flex-1 min-w-0">
             <p className="text-[10px] font-black text-teal-500 uppercase tracking-[0.15em] mb-1">Keberhasilan</p>
-            <p className="text-2xl xl:text-3xl font-black text-teal-900 leading-none">{persentaseKeberhasilan.toFixed(1)}%</p>
+            <p className="text-2xl xl:text-3xl font-black text-teal-900 leading-none">
+              {stats.hariEfektif > 0 ? `${persentaseKeberhasilan.toFixed(2)}%` : '-'}
+            </p>
             <div className="w-full h-1.5 bg-white/80 rounded-full overflow-hidden mt-2">
               <div
                 className={`h-full rounded-full transition-all duration-500 ${kategoriKeberhasilan.barClass}`}
                 style={{ width: `${Math.min(100, Math.max(0, persentaseKeberhasilan))}%` }}
               />
             </div>
-            <p className={`text-[10px] font-extrabold uppercase mt-1 ${kategoriKeberhasilan.textClass}`}>
-              {kategoriKeberhasilan.label}
-            </p>
+            <div className="flex items-center justify-between gap-1 mt-1">
+              <p className={`text-[10px] font-extrabold uppercase ${kategoriKeberhasilan.textClass}`}>
+                {kategoriKeberhasilan.label}
+              </p>
+              {stats.hariEfektif > 0 && (
+                <p className="text-[10px] font-bold text-rose-600">
+                  Absen {persentaseKetidakhadiran.toFixed(2)}%
+                </p>
+              )}
+            </div>
           </div>
         </div>
 
@@ -392,7 +526,9 @@ export default function DashboardIzin() {
           <div className="z-10 min-w-0">
             <p className="text-[10px] font-black text-emerald-400 uppercase tracking-[0.15em] mb-1">Izin Disetujui</p>
             <p className="text-2xl xl:text-3xl font-black text-emerald-900 leading-none">{stats.disetujui}</p>
-            <p className="text-[10px] font-bold text-emerald-600 mt-1">{persentaseIzinDisetujui.toFixed(1)}% dari siswa</p>
+            <p className="text-[10px] font-bold text-emerald-600 mt-1">
+              {stats.totalKetidakhadiranSiswaHari.toLocaleString('id-ID')} siswa-hari
+            </p>
           </div>
         </div>
 
@@ -405,6 +541,72 @@ export default function DashboardIzin() {
           <div className="z-10 min-w-0">
             <p className="text-[10px] font-black text-amber-400 uppercase tracking-[0.15em] mb-1">Menunggu</p>
             <p className="text-2xl xl:text-3xl font-black text-amber-900 leading-none">{stats.menunggu}</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Rumus Perhitungan Ketidakhadiran & Keberhasilan (Siswa-Hari) */}
+      <div className="bg-white p-5 sm:p-6 rounded-[2rem] shadow-sm border border-slate-200">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-teal-50 border border-teal-100 flex items-center justify-center text-teal-600 shrink-0">
+              <Calculator size={20} />
+            </div>
+            <div className="space-y-2">
+              <div>
+                <h3 className="text-sm font-black text-slate-800 uppercase tracking-wide">
+                  Rumus Perhitungan Ketidakhadiran &amp; Keberhasilan
+                </h3>
+                <p className="text-xs text-slate-500 font-medium">
+                  Dihitung berbasis siswa-hari sesuai hari efektif belajar ({stats.hariEfektif} hari efektif × {stats.totalSiswa.toLocaleString('id-ID')} siswa)
+                </p>
+              </div>
+              <div className="inline-flex flex-wrap items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-2xl px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-800">
+                <span className="font-bold">Ketidakhadiran =</span>
+                <span className="inline-flex flex-col items-center leading-tight px-1">
+                  <span className="border-b border-slate-700 pb-0.5 px-1.5 text-center">
+                    Total ketidakhadiran siswa-hari
+                  </span>
+                  <span className="pt-0.5 px-1.5 text-center">
+                    Total kesempatan hadir siswa-hari
+                  </span>
+                </span>
+                <span className="font-bold">× 100%</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 lg:min-w-[460px]">
+            <div className="bg-rose-50/70 border border-rose-100 rounded-2xl p-3">
+              <p className="text-[10px] font-black uppercase text-rose-500 tracking-wider">Ketidakhadiran</p>
+              <p className="text-base sm:text-lg font-black text-rose-800 mt-0.5">
+                {stats.totalKetidakhadiranSiswaHari.toLocaleString('id-ID')}
+              </p>
+              <p className="text-[10px] font-semibold text-rose-600">siswa-hari</p>
+            </div>
+            <div className="bg-violet-50/70 border border-violet-100 rounded-2xl p-3">
+              <p className="text-[10px] font-black uppercase text-violet-500 tracking-wider">Kesempatan Hadir</p>
+              <p className="text-base sm:text-lg font-black text-violet-800 mt-0.5">
+                {stats.totalKesempatanHadir.toLocaleString('id-ID')}
+              </p>
+              <p className="text-[10px] font-semibold text-violet-600">
+                {stats.totalSiswa} × {stats.hariEfektif} hari
+              </p>
+            </div>
+            <div className="bg-amber-50/70 border border-amber-100 rounded-2xl p-3">
+              <p className="text-[10px] font-black uppercase text-amber-600 tracking-wider">% Ketidakhadiran</p>
+              <p className="text-base sm:text-lg font-black text-amber-900 mt-0.5">
+                {stats.hariEfektif > 0 ? `${persentaseKetidakhadiran.toFixed(2)}%` : '-'}
+              </p>
+              <p className="text-[10px] font-semibold text-amber-700">rasio absen</p>
+            </div>
+            <div className="bg-teal-50/70 border border-teal-100 rounded-2xl p-3">
+              <p className="text-[10px] font-black uppercase text-teal-600 tracking-wider">% Keberhasilan</p>
+              <p className="text-base sm:text-lg font-black text-teal-900 mt-0.5">
+                {stats.hariEfektif > 0 ? `${persentaseKeberhasilan.toFixed(2)}%` : '-'}
+              </p>
+              <p className="text-[10px] font-semibold text-teal-700">100% − absen</p>
+            </div>
           </div>
         </div>
       </div>
