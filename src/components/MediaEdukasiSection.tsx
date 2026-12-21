@@ -21,7 +21,8 @@ import {
   PlayCircle,
   RefreshCw,
   Calendar,
-  Clock
+  Clock,
+  Database
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -54,6 +55,39 @@ const LEGACY_LOCAL_KEY = 'siap_spanju_media_edukasi_only_v1';
 const SUPABASE_TABLE = 'portofolio_digital_siap_spanju';
 const STORAGE_BUCKET = 'bukti_fisik';
 const STORAGE_CATALOG_PATH = 'portofolio_siap_spanju/catalog.json';
+
+const SETUP_SQL_SCRIPT = `CREATE TABLE IF NOT EXISTS public.portofolio_digital_siap_spanju (
+  id TEXT PRIMARY KEY,
+  judul TEXT NOT NULL,
+  deskripsi TEXT DEFAULT '',
+  kategori TEXT NOT NULL DEFAULT 'SIAP SPANJU',
+  jenis_media TEXT NOT NULL DEFAULT 'video',
+  url TEXT DEFAULT '',
+  thumbnailurl TEXT,
+  sumber TEXT DEFAULT 'Tim SIAP SPANJU',
+  pesanedukatif TEXT,
+  durasi TEXT,
+  tanggal TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.portofolio_digital_siap_spanju ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public read portofolio_digital_siap_spanju" ON public.portofolio_digital_siap_spanju;
+CREATE POLICY "Public read portofolio_digital_siap_spanju"
+  ON public.portofolio_digital_siap_spanju FOR SELECT USING (true);
+
+DROP POLICY IF EXISTS "Public insert portofolio_digital_siap_spanju" ON public.portofolio_digital_siap_spanju;
+CREATE POLICY "Public insert portofolio_digital_siap_spanju"
+  ON public.portofolio_digital_siap_spanju FOR INSERT WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Public update portofolio_digital_siap_spanju" ON public.portofolio_digital_siap_spanju;
+CREATE POLICY "Public update portofolio_digital_siap_spanju"
+  ON public.portofolio_digital_siap_spanju FOR UPDATE USING (true);
+
+DROP POLICY IF EXISTS "Public delete portofolio_digital_siap_spanju" ON public.portofolio_digital_siap_spanju;
+CREATE POLICY "Public delete portofolio_digital_siap_spanju"
+  ON public.portofolio_digital_siap_spanju FOR DELETE USING (true);`;
 
 const PORTOFOLIO_CATEGORIES = [
   'SIAP SPANJU',
@@ -262,10 +296,13 @@ export default function MediaEdukasiSection({
   const [formError, setFormError] = useState<string | null>(null);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
 
-  // Preview & delete confirm modals
+  // Preview, delete confirm & SQL setup modals
   const [previewItem, setPreviewItem] = useState<PortofolioItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PortofolioItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [isSqlModalOpen, setIsSqlModalOpen] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
+  const [sqlCheckMsg, setSqlCheckMsg] = useState<string | null>(null);
 
   const loadLocalCache = (): PortofolioItem[] => {
     try {
@@ -303,7 +340,38 @@ export default function MediaEdukasiSection({
 
       if (!tableError) {
         setUseTableMode(true);
-        const rows = (tableData || []) as PortofolioItem[];
+        let rows = (tableData || []) as PortofolioItem[];
+
+        // Jika tabel baru saja dibuat (masih kosong), migrasikan otomatis data yang sebelumnya tersimpan di Storage/browser
+        if (rows.length === 0) {
+          const storageRows = await fetchCatalogFromSupabaseStorage();
+          const legacyItems =
+            storageRows && storageRows.length > 0 ? storageRows : loadLocalCache();
+          if (legacyItems.length > 0) {
+            const mappedRows = legacyItems.map((it) => ({
+              id: it.id || `porto-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              judul: it.judul || 'Portofolio SIAP SPANJU',
+              deskripsi: it.deskripsi || '',
+              kategori: it.kategori || 'SIAP SPANJU',
+              jenis_media: it.jenis_media || 'tautan',
+              url: it.url || '',
+              thumbnailurl: it.thumbnailurl || null,
+              sumber: it.sumber || 'Tim SIAP SPANJU',
+              pesanedukatif: it.pesanedukatif || null,
+              durasi: it.durasi || null,
+              tanggal: it.tanggal || null,
+              created_at: it.created_at || new Date().toISOString()
+            }));
+            const { data: migrated, error: migrateErr } = await supabase
+              .from(SUPABASE_TABLE)
+              .upsert(mappedRows, { onConflict: 'id' })
+              .select();
+            if (!migrateErr && migrated) {
+              rows = migrated as PortofolioItem[];
+            }
+          }
+        }
+
         setItems(rows);
         saveLocalCache(rows);
         return;
@@ -570,6 +638,37 @@ export default function MediaEdukasiSection({
     }
   };
 
+  const handleCopySql = async () => {
+    try {
+      await navigator.clipboard.writeText(SETUP_SQL_SCRIPT);
+      setCopiedSql(true);
+      setTimeout(() => setCopiedSql(false), 2500);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleVerifySupabaseTable = async () => {
+    setSqlCheckMsg(null);
+    if (!supabase) {
+      setSqlCheckMsg('Koneksi Supabase belum terkonfigurasi.');
+      return;
+    }
+    const { error } = await supabase.from(SUPABASE_TABLE).select('id').limit(1);
+    if (error) {
+      setSqlCheckMsg(
+        'Tabel portofolio_digital_siap_spanju belum terdeteksi. Pastikan Anda sudah menekan tombol Run di SQL Editor Supabase.'
+      );
+      return;
+    }
+    setIsSqlModalOpen(false);
+    await fetchPortofolio();
+    setSaveSuccessMsg(
+      'Tabel portofolio_digital_siap_spanju berhasil terhubung ke Supabase Table Editor.'
+    );
+    setTimeout(() => setSaveSuccessMsg(null), 4500);
+  };
+
   return (
     <div className="min-h-full bg-slate-50/80 p-4 sm:p-6 md:p-10 pb-16">
       <div className="max-w-6xl mx-auto space-y-6">
@@ -585,6 +684,20 @@ export default function MediaEdukasiSection({
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
+            {canManage && !loading && !useTableMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSqlCheckMsg(null);
+                  setIsSqlModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 text-xs font-bold transition-colors shadow-xs"
+              >
+                <Database size={14} />
+                <span>Buat Tabel Supabase</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={fetchPortofolio}
@@ -1239,6 +1352,89 @@ export default function MediaEdukasiSection({
                 className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-black uppercase tracking-wider"
               >
                 {deleting ? 'Menghapus...' : 'Ya, Hapus'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SQL Setup Modal for Supabase Table Editor */}
+      {isSqlModalOpen && (
+        <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <Database size={20} />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-800">
+                    Buat Tabel di Supabase Table Editor
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium">
+                    Tabel: <span className="font-mono font-bold text-slate-700">portofolio_digital_siap_spanju</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSqlModalOpen(false)}
+                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-4">
+              <ol className="text-xs text-slate-600 space-y-1.5 list-decimal list-inside bg-slate-50 border border-slate-200 rounded-2xl p-4 font-medium">
+                <li>
+                  Buka dashboard Supabase proyek <span className="font-bold text-slate-800">SMPN7PAS</span>, lalu klik menu{' '}
+                  <span className="font-bold text-slate-800">SQL Editor</span> (ikon <code className="px-1 py-0.5 bg-white border border-slate-200 rounded">&gt;_</code> di bawah Table Editor).
+                </li>
+                <li>
+                  Klik <span className="font-bold text-slate-800">Salin SQL</span> di bawah, tempelkan ke SQL Editor, lalu tekan tombol <span className="font-bold text-slate-800">Run</span>.
+                </li>
+                <li>
+                  Kembali ke sini lalu klik <span className="font-bold text-slate-800">Cek &amp; Hubungkan Tabel</span>. Tabel akan langsung tampil di Table Editor dan data lama otomatis berpindah ke tabel tersebut.
+                </li>
+              </ol>
+
+              <div className="relative">
+                <pre className="p-4 rounded-2xl bg-slate-900 text-emerald-300 text-[11px] font-mono overflow-x-auto leading-relaxed max-h-64">
+                  {SETUP_SQL_SCRIPT}
+                </pre>
+                <button
+                  type="button"
+                  onClick={handleCopySql}
+                  className="absolute top-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold backdrop-blur-sm transition-colors"
+                >
+                  {copiedSql ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                  <span>{copiedSql ? 'Tersalin!' : 'Salin SQL'}</span>
+                </button>
+              </div>
+
+              {sqlCheckMsg && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
+                  {sqlCheckMsg}
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2 bg-slate-50/70">
+              <button
+                type="button"
+                onClick={() => setIsSqlModalOpen(false)}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={handleVerifySupabaseTable}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider shadow-sm"
+              >
+                <RefreshCw size={14} />
+                <span>Cek &amp; Hubungkan Tabel</span>
               </button>
             </div>
           </div>
