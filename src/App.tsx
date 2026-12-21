@@ -45,7 +45,8 @@ import {
   Instagram,
   Database,
   BarChart3,
-  Lock
+  Lock,
+  MonitorPlay
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { supabase } from './lib/supabase';
@@ -65,7 +66,7 @@ interface AppLink {
 const ICON_MAP: Record<string, React.ElementType> = {
   Globe, Shield, Book, Users, Activity, FileText, Calendar, 
   MessageSquare, Briefcase, Zap, Search, ClipboardList, 
-  FileCheck, Award, LayoutDashboard, Sparkles, Youtube, Instagram, BarChart3
+  FileCheck, Award, LayoutDashboard, Sparkles, Youtube, Instagram, BarChart3, MonitorPlay
 };
 
 const COLORS = [
@@ -115,6 +116,7 @@ const ManagementLogin = lazy(() => import('./components/ManagementLogin'));
 const HotlineSection = lazy(() => import('./components/HotlineSection'));
 const ManagementSiswaApp = lazy(() => import('./components/management/ManagementSiswaApp'));
 const TutorialSection = lazy(() => import('./components/TutorialSection'));
+const MediaEdukasiSection = lazy(() => import('./components/MediaEdukasiSection'));
 import InstallPWA from './components/pwa/InstallPWA';
 const SraPrimeAnalysis = lazy(() => import('./components/common/SraPrimeAnalysis'));
 
@@ -133,7 +135,7 @@ export default function App() {
   const [userLinks, setUserLinks] = useState<AppLink[]>([]);
   const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  const [activeSection, setActiveSection] = useState<'kilas' | 'program' | 'spip' | 'korelasi_program' | 'korelasi_sra' | 'analisis_keberhasilan' | 'menu_aplikasi' | 'app' | 'sitelat' | 'izinsiswa' | 'disiplinsiswa' | 'sabda_bk' | 'dispensasi' | 'prestasi' | 'keagamaan' | 'uks' | 'pengaduan' | 'sipena' | 'jurnal_pembelajaran' | 'survey' | 'hotline' | 'kelulusan' | 'setup_kelulusan' | 'tracing_alumni' | 'tutorial_aplikasi' | 'management_siswa' | 'management_login' | null>(null);
+  const [activeSection, setActiveSection] = useState<'kilas' | 'program' | 'spip' | 'korelasi_program' | 'korelasi_sra' | 'analisis_keberhasilan' | 'menu_aplikasi' | 'app' | 'sitelat' | 'izinsiswa' | 'disiplinsiswa' | 'sabda_bk' | 'dispensasi' | 'prestasi' | 'keagamaan' | 'uks' | 'pengaduan' | 'sipena' | 'jurnal_pembelajaran' | 'survey' | 'hotline' | 'kelulusan' | 'setup_kelulusan' | 'tracing_alumni' | 'tutorial_aplikasi' | 'media_edukasi_digital' | 'management_siswa' | 'management_login' | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -306,6 +308,7 @@ export default function App() {
   const TAMU_ALLOWED_SECTIONS = new Set([
     'menu_aplikasi',
     'tutorial_aplikasi',
+    'media_edukasi_digital',
     'hotline',
     'kelulusan',
     'tracing_alumni',
@@ -325,6 +328,7 @@ export default function App() {
   const TAMU_PUBLIC_SECTIONS = new Set([
     'menu_aplikasi',
     'tutorial_aplikasi',
+    'media_edukasi_digital',
     'hotline',
     'kelulusan',
     'tracing_alumni',
@@ -620,6 +624,35 @@ export default function App() {
             );
           })}
 
+          {/* Media Edukasi Digital */}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSection('media_edukasi_digital');
+              setSelectedLinkId(null);
+              if (isMobile) setIsSidebarOpen(false);
+            }}
+            className={`w-full text-left p-4 mb-3 rounded-[1.5rem] flex items-center gap-4 transition-all duration-300 group relative border-b-[6px] border-r-[2px] ${
+              activeSection === 'media_edukasi_digital'
+                ? 'bg-white border-slate-200 shadow-[0_5px_15px_rgba(0,0,0,0.05)] translate-y-[4px]'
+                : 'bg-white/80 border-slate-100 hover:bg-white hover:border-slate-200 hover:shadow-[0_8px_20px_rgba(0,0,0,0.08)] hover:-translate-y-1'
+            }`}
+          >
+            <div className="w-12 h-12 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white shadow-lg shrink-0 transition-all duration-500 group-hover:scale-110">
+              <MonitorPlay size={20} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className={`font-black tracking-tight truncate text-[14px] uppercase transition-colors ${activeSection === 'media_edukasi_digital' ? 'text-slate-900' : 'text-slate-700 group-hover:text-slate-900'}`}>
+                Media Edukasi Digital
+              </p>
+              <p className="text-[9px] font-bold text-slate-500 uppercase tracking-widest mt-1">
+                KONTEN EDUKASI SPANJU
+              </p>
+              <div className={`h-1.5 bg-blue-500 rounded-full mt-2 transition-all duration-500 ${activeSection === 'media_edukasi_digital' ? 'w-3/4' : 'w-8 group-hover:w-1/2'}`} />
+            </div>
+            <ExternalLink size={16} className="text-slate-400 group-hover:text-blue-500 transition-colors" />
+          </button>
+
           {userLinks.filter(l => l.id !== '1' && !l.title?.toLowerCase().includes('survey') && !l.url?.includes('survey-kepuasan')).length > 0 && (
             <>
               <div className="h-px bg-black/5 mx-2 my-4" />
@@ -887,6 +920,16 @@ export default function App() {
             <TutorialSection 
               onBack={() => setActiveSection('menu_aplikasi')} 
               onOpenSidebar={() => setIsSidebarOpen(true)}
+            />
+          </div>
+        )}
+        {activeSection === 'media_edukasi_digital' && (
+          <div className="absolute inset-0 z-10 bg-slate-50 overflow-y-auto rounded-[2rem] md:rounded-[2.5rem] shadow-2xl border border-white/50">
+            <MediaEdukasiSection
+              onBack={() => setActiveSection('menu_aplikasi')}
+              onOpenSidebar={() => setIsSidebarOpen(true)}
+              user={user}
+              isTamu={isTamu}
             />
           </div>
         )}
@@ -1283,6 +1326,29 @@ export default function App() {
                       </a>
                     )
                   })}
+
+                  {/* Media Edukasi Digital Card */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSection('media_edukasi_digital');
+                      setSelectedLinkId(null);
+                    }}
+                    className="bg-white p-4 md:p-8 rounded-[1.5rem] md:rounded-[2rem] border border-slate-100 shadow-md hover:shadow-xl hover:-translate-y-2 transition-all duration-300 flex flex-col items-center text-center group"
+                  >
+                    <div className="w-12 h-12 md:w-20 md:h-20 rounded-xl md:rounded-[1.5rem] bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white shadow-lg mb-3 md:mb-6 group-hover:scale-110 group-hover:rotate-3 transition-all duration-500">
+                      <MonitorPlay size={isMobile ? 20 : 32} />
+                    </div>
+                    <h4 className="text-xs md:text-lg font-black text-slate-800 uppercase tracking-tight mb-1 md:mb-2 line-clamp-1">
+                      Media Edukasi Digital
+                    </h4>
+                    <p className="text-[8px] md:text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3 md:mb-6 hidden sm:block">
+                      KONTEN EDUKASI SPANJU
+                    </p>
+                    <div className="px-3 md:px-6 py-1.5 md:py-2.5 bg-slate-50 text-slate-600 rounded-lg md:rounded-xl text-[8px] md:text-xs font-bold flex items-center gap-2 group-hover:bg-blue-50 group-hover:text-blue-600 transition-colors border border-slate-100">
+                      <ExternalLink size={isMobile ? 10 : 14} /> <span className="hidden sm:inline">Buka Aplikasi</span><span className="sm:hidden">BUKA</span>
+                    </div>
+                  </button>
                 </div>
               </div>
             </motion.div>
