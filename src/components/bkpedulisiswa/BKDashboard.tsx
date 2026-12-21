@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../../lib/supabase';
+import { supabase, isValidDisplayName } from '../../lib/supabase';
 import { Users, AlertCircle, TrendingUp, BarChart3, UserX, CheckCircle2, Clock, Phone, PieChart as PieChartIcon, ChevronDown } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, PieChart, Pie, Legend } from 'recharts';
 
@@ -136,10 +136,11 @@ export default function BKDashboard() {
   // Calculate students needing parent calls (e.g. > 1 case in period)
   const studentCounts: Record<string, any> = {};
   allData.forEach(k => {
+    if (!isValidDisplayName(k.siswa?.nama)) return;
     const sid = k.siswa_id;
     if (!studentCounts[sid]) {
       studentCounts[sid] = {
-        nama: k.siswa?.nama || 'Unknown',
+        nama: k.siswa.nama,
         kelas: k.siswa?.kelas || k.kelas || '-',
         count: 0
       };

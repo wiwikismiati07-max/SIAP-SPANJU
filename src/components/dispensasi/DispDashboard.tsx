@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Users, FileText, TrendingUp, AlertCircle, ChevronDown } from 'lucide-react';
-import { supabase, fetchAllSiswa } from '../../lib/supabase';
+import { supabase, fetchAllSiswa, isValidDisplayName } from '../../lib/supabase';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, PieChart, Pie } from 'recharts';
 import { TransaksiDispensasi, SiswaSeringDispensasi } from '../../types/dispensasi';
 import { format, subDays } from 'date-fns';
@@ -123,11 +123,12 @@ const DispDashboard: React.FC = () => {
       // 5. Top Students
       const studentMap: any = {};
       dispData?.forEach(d => {
+        if (!isValidDisplayName(d.siswa?.nama)) return;
         const sid = d.siswa_id;
         if (!studentMap[sid]) {
           studentMap[sid] = {
             siswa_id: sid,
-            nama: d.siswa?.nama || 'Unknown',
+            nama: String(d.siswa.nama).trim(),
             kelas: d.kelas,
             jumlah: 0,
             jenis: {}

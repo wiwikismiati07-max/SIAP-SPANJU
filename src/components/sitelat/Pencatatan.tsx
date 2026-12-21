@@ -2,15 +2,29 @@ import React, { useState, useEffect } from 'react';
 import { supabase, fetchAllSiswa } from '../../lib/supabase';
 import { safeUUID } from '../../lib/safeUuid';
 import { Siswa } from '../../types/sitelat';
-import { CheckCircle2, ArrowLeft, Database, AlertCircle } from 'lucide-react';
+import { CheckCircle2, ArrowLeft, Database, AlertCircle, ChevronDown, Search, X, Check, ListChecks } from 'lucide-react';
 import { format } from 'date-fns';
 
-const ALASAN_OPTIONS = [
-  "Ketiduran",
-  "Ban Bocor",
-  "Mengantar adik",
-  "Tugas dari Guru",
-  "Lainnya"
+export const SITELAT_ALASAN_OPTIONS = [
+  'Bangun kesiangan',
+  'Tidur terlalu malam',
+  'Terlambat bersiap-siap ke sekolah',
+  'Membantu pekerjaan orang tua di rumah',
+  'Mengantar atau menjaga adik',
+  'Menunggu orang tua mengantar',
+  'Kendaraan yang digunakan mengalami kendala',
+  'Tidak mendapatkan kendaraan atau transportasi',
+  'Terjebak kemacetan di perjalanan',
+  'Jarak rumah ke sekolah cukup jauh',
+  'Kondisi cuaca buruk (hujan deras)',
+  'Sarapan atau makan pagi terlalu lama',
+  'Mencari atau menyiapkan perlengkapan sekolah',
+  'Ada keperluan keluarga mendadak',
+  'Kondisi kesehatan kurang baik',
+  'Kurang memperhatikan waktu keberangkatan',
+  'Sengaja berangkat terlambat karena kurang disiplin',
+  'Bermain atau berkumpul dengan teman sebelum berangkat sekolah',
+  'Menunggu teman untuk berangkat bersama'
 ];
 
 const KELAS_OPTIONS = [
@@ -32,6 +46,10 @@ export default function Pencatatan() {
   const [selectedSiswa, setSelectedSiswa] = useState<Siswa | null>(null);
   const [selectedAlasan, setSelectedAlasan] = useState('');
   const [alasanLainnya, setAlasanLainnya] = useState('');
+
+  // Popup State for Alasan Keterlambatan
+  const [isAlasanPopupOpen, setIsAlasanPopupOpen] = useState(false);
+  const [alasanSearch, setAlasanSearch] = useState('');
 
   // Extract available periods
   const availablePeriodes = Array.from(new Set(['2026', ...siswaList.map(s => s.periode || '2026')])).sort((a,b) => b.localeCompare(a));
@@ -67,7 +85,17 @@ export default function Pencatatan() {
 
   const handleSelectSiswa = (siswa: Siswa) => {
     setSelectedSiswa(siswa);
+    setSelectedAlasan('');
+    setAlasanLainnya('');
+    setAlasanSearch('');
     setStep(3);
+  };
+
+  const handlePickAlasanFromPopup = (alasan: string) => {
+    setSelectedAlasan(alasan);
+    setAlasanLainnya('');
+    setIsAlasanPopupOpen(false);
+    setAlasanSearch('');
   };
 
   const handleSubmit = async () => {
@@ -138,10 +166,22 @@ export default function Pencatatan() {
     setSelectedSiswa(null);
     setSelectedAlasan('');
     setAlasanLainnya('');
-    setAlasanLainnya('');
+    setIsAlasanPopupOpen(false);
+    setAlasanSearch('');
   };
 
   const filteredSiswaList = siswaList.filter(s => (s.periode || '2026') === selectedPeriode && s.kelas === selectedKelas);
+
+  const filteredAlasanOptions = SITELAT_ALASAN_OPTIONS.map((label, index) => ({
+    number: index + 1,
+    label
+  })).filter(opt => {
+    const q = alasanSearch.trim().toLowerCase();
+    if (!q) return true;
+    return opt.label.toLowerCase().includes(q) || String(opt.number) === q;
+  });
+
+  const selectedAlasanIndex = SITELAT_ALASAN_OPTIONS.indexOf(selectedAlasan);
 
   return (
     <div className="max-w-4xl mx-auto bg-white rounded-[2rem] shadow-sm border border-slate-200 overflow-hidden min-h-[600px] flex flex-col relative">
@@ -269,23 +309,57 @@ export default function Pencatatan() {
 
         {step === 3 && (
           <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-2xl mx-auto w-full">
-            <h3 className="text-xl font-bold text-center text-slate-800 uppercase tracking-widest mb-8">Pilih Alasan Keterlambatan</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {ALASAN_OPTIONS.filter(a => a !== 'Lainnya').map(a => (
-                <button
-                  key={a}
-                  onClick={() => setSelectedAlasan(a)}
-                  disabled={loading}
-                  className={`p-4 rounded-2xl border-2 transition-all hover:scale-105 hover:shadow-md active:scale-95 disabled:opacity-50 disabled:pointer-events-none font-bold text-center ${
-                    selectedAlasan === a 
-                      ? 'border-blue-500 bg-blue-50 text-blue-700' 
-                      : 'border-slate-100 hover:border-blue-500 hover:bg-blue-50 text-slate-700'
+            <div className="text-center space-y-2 mb-6">
+              <h3 className="text-xl font-bold text-slate-800 uppercase tracking-widest">
+                Pilih Alasan Keterlambatan
+              </h3>
+              {selectedSiswa && (
+                <p className="text-sm font-semibold text-blue-600">
+                  {selectedSiswa.nama} · Kelas {selectedSiswa.kelas}
+                </p>
+              )}
+            </div>
+
+            {/* Popup Selector Trigger */}
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => {
+                setAlasanSearch('');
+                setIsAlasanPopupOpen(true);
+              }}
+              className={`w-full p-5 rounded-2xl border-2 transition-all flex items-center justify-between gap-4 text-left shadow-xs hover:shadow-md active:scale-[0.99] disabled:opacity-50 ${
+                selectedAlasan && selectedAlasan !== 'Lainnya'
+                  ? 'border-blue-500 bg-blue-50/70 text-blue-900'
+                  : 'border-slate-200 bg-white hover:border-blue-400 hover:bg-blue-50/30 text-slate-700'
+              }`}
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div
+                  className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 font-black text-sm ${
+                    selectedAlasan && selectedAlasan !== 'Lainnya'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'bg-blue-50 text-blue-600'
                   }`}
                 >
-                  {a}
-                </button>
-              ))}
-            </div>
+                  {selectedAlasanIndex >= 0 ? selectedAlasanIndex + 1 : <ListChecks size={20} />}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+                    Alasan Keterlambatan (19 Pilihan)
+                  </p>
+                  <p className="text-sm sm:text-base font-bold truncate mt-0.5">
+                    {selectedAlasan && selectedAlasan !== 'Lainnya'
+                      ? selectedAlasan
+                      : 'Klik untuk memilih alasan keterlambatan...'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-blue-600 shrink-0 shadow-2xs">
+                <span>{selectedAlasan && selectedAlasan !== 'Lainnya' ? 'Ubah' : 'Pilih'}</span>
+                <ChevronDown size={15} />
+              </div>
+            </button>
             
             <div 
               className={`mt-4 p-6 rounded-2xl border-2 transition-colors space-y-4 cursor-pointer ${
@@ -309,7 +383,7 @@ export default function Pencatatan() {
                     placeholder="Ketik alasan manual..." 
                     value={alasanLainnya}
                     onChange={(e) => setAlasanLainnya(e.target.value)}
-                    className="flex-1 px-4 py-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                    className="flex-1 px-4 py-3 rounded-xl border border-slate-200 bg-white focus:ring-2 focus:ring-blue-500/20 outline-none"
                     autoFocus
                   />
                 </div>
@@ -326,6 +400,113 @@ export default function Pencatatan() {
           </div>
         )}
       </div>
+
+      {/* Popup Pilihan Alasan Keterlambatan */}
+      {isAlasanPopupOpen && (
+        <div
+          className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setIsAlasanPopupOpen(false)}
+        >
+          <div
+            className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div>
+                <h4 className="text-lg font-black text-slate-800 tracking-tight">
+                  Pilih Alasan Keterlambatan
+                </h4>
+                <p className="text-xs font-medium text-slate-500 mt-0.5">
+                  Pilih salah satu dari 19 alasan keterlambatan siswa berikut
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAlasanPopupOpen(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                aria-label="Tutup popup alasan"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="px-6 pt-4 pb-3 border-b border-slate-100 bg-slate-50/70">
+              <div className="relative">
+                <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={alasanSearch}
+                  onChange={(e) => setAlasanSearch(e.target.value)}
+                  placeholder="Cari alasan atau ketik nomor (1-19)..."
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                  autoFocus
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2">
+              {filteredAlasanOptions.length === 0 ? (
+                <div className="py-10 text-center text-sm text-slate-400 font-medium">
+                  Alasan tidak ditemukan. Coba kata kunci lain atau pilih Alasan Lainnya.
+                </div>
+              ) : (
+                filteredAlasanOptions.map((opt) => {
+                  const isSelected = selectedAlasan === opt.label;
+                  return (
+                    <button
+                      key={opt.number}
+                      type="button"
+                      onClick={() => handlePickAlasanFromPopup(opt.label)}
+                      className={`w-full px-4 py-3.5 rounded-2xl border-2 text-left transition-all flex items-center gap-3.5 ${
+                        isSelected
+                          ? 'border-blue-600 bg-blue-50 text-blue-900 shadow-xs'
+                          : 'border-slate-100 bg-white hover:border-blue-300 hover:bg-blue-50/40 text-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black shrink-0 ${
+                          isSelected
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {opt.number}
+                      </span>
+                      <span className="flex-1 text-sm font-bold leading-snug">
+                        {opt.label}
+                      </span>
+                      {isSelected && (
+                        <Check size={18} className="text-blue-600 shrink-0" />
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="px-6 py-3.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedAlasan('Lainnya');
+                  setIsAlasanPopupOpen(false);
+                }}
+                className="text-xs font-bold text-blue-600 hover:text-blue-700 hover:underline"
+              >
+                Tulis Alasan Lainnya
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsAlasanPopupOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { getSupabase, normalizeKelasKey } from '../../lib/supabase';
+import { getSupabase, normalizeKelasKey, fetchAllMasterSiswaRawMap, isValidDisplayName } from '../../lib/supabase';
 import { 
   AlertCircle, BarChart3, UserX, CheckCircle2, 
   Clock, Trophy, RefreshCw, Database, ShieldAlert, Award
@@ -137,9 +137,17 @@ export default function DisiplinDashboard() {
         ).filter(Boolean).sort((a, b) => b.localeCompare(a));
 
         // Maps for in-memory joining
+        const rawSiswaMap = await fetchAllMasterSiswaRawMap();
         const siswaMap = new Map<string, any>();
+        rawSiswaMap.forEach((val, key) => {
+          siswaMap.set(key, {
+            ...val,
+            kelas: normalizeKelasKey(val.kelas || ''),
+            periode: normalizePeriode(val.periode)
+          });
+        });
         allSiswa.forEach(s => {
-          if (s.id) {
+          if (s.id && isValidDisplayName(s.nama) && !siswaMap.has(String(s.id))) {
             siswaMap.set(String(s.id), {
               ...s,
               kelas: normalizeKelasKey(s.kelas || ''),
@@ -153,16 +161,19 @@ export default function DisiplinDashboard() {
           if (j.id) jenisMap.set(String(j.id), j);
         });
 
-        // Joined cases
-        const joinedKasus = rawKasus.map(k => {
-          const s = siswaMap.get(String(k.siswa_id));
-          const j = jenisMap.get(String(k.pelanggaran_id));
-          return {
-            ...k,
-            siswa: s || { nama: 'Unknown', kelas: '-', periode: '2026' },
-            pelanggaran: j || { nama_pelanggaran: 'Pelanggaran', kategori: 'Ringan', poin: k.poin || 0 }
-          };
-        });
+        // Joined cases (exclude Unknown / unresolvable students)
+        const joinedKasus = rawKasus
+          .map(k => {
+            const s = siswaMap.get(String(k.siswa_id));
+            if (!s || !isValidDisplayName(s.nama)) return null;
+            const j = jenisMap.get(String(k.pelanggaran_id));
+            return {
+              ...k,
+              siswa: s,
+              pelanggaran: j || { nama_pelanggaran: 'Pelanggaran', kategori: 'Ringan', poin: k.poin || 0 }
+            };
+          })
+          .filter(Boolean) as any[];
 
         // Filter by selected periode
         let safeKasus = joinedKasus;

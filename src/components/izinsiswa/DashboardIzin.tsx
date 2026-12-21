@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { supabase, fetchAllSiswa } from '../../lib/supabase';
+import { supabase, fetchAllSiswa, isValidDisplayName } from '../../lib/supabase';
 import { IzinWithSiswa } from '../../types/izinsiswa';
 import { Users, UserCheck, AlertTriangle, Clock, BarChart3, TrendingUp, FileText, ChevronDown, ChevronRight, Download, Award, Calculator } from 'lucide-react';
 import { format, startOfMonth, endOfMonth, parseISO, subMonths, eachDayOfInterval } from 'date-fns';
@@ -125,6 +125,9 @@ export default function DashboardIzin() {
           return dStart <= end && dEnd >= fetchStart;
         });
       }
+
+      // Exclude records with Unknown/missing student names
+      allData = allData.filter(d => isValidDisplayName(d.siswa?.nama));
 
       // Filter by selectedPeriode if not ALL
       if (selectedPeriode !== 'ALL') {

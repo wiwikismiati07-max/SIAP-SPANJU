@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Users, Calendar, Activity, AlertCircle, HeartPulse, Pill, TrendingUp, ShoppingCart, FileText, PlusSquare, MinusSquare, ChevronDown, Award, Calculator, CheckCircle2 } from 'lucide-react';
-import { supabase, fetchAllSiswa } from '../../lib/supabase';
+import { supabase, fetchAllSiswa, isValidDisplayName } from '../../lib/supabase';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { format, startOfMonth } from 'date-fns';
 import { id } from 'date-fns/locale';
@@ -191,8 +191,9 @@ const UksDashboard: React.FC = () => {
         const key = p.siswa_id;
         let student = p.siswa || p.master_siswa;
         if (Array.isArray(student)) student = student[0];
+        if (!isValidDisplayName(student?.nama)) return;
         const kelas = student?.kelas || 'Tanpa Kelas';
-        const nama = student?.nama || 'Unknown';
+        const nama = String(student.nama).trim();
         const tanggal = p.tanggal;
         const jam = p.jam || '--:--';
         let keluhanData = p.keluhan || p.uks_keluhan;

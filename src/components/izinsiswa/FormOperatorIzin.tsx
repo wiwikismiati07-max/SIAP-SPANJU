@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { supabase, fetchAllSiswa } from '../../lib/supabase';
+import { supabase, fetchAllSiswa, fetchAllMasterSiswaRawMap, isValidDisplayName } from '../../lib/supabase';
 import { safeUUID } from '../../lib/safeUuid';
 import { IzinWithSiswa, Siswa, Guru } from '../../types/izinsiswa';
 import { Check, X, Clock, Plus, Search, Calendar, User, BookOpen, Upload, FileDown, AlertCircle, AlertTriangle, ExternalLink } from 'lucide-react';
@@ -384,13 +384,14 @@ export default function FormOperatorIzin() {
         if (error) throw error;
           
         if (iData) {
-          const { data: sData, error: sError } = await supabase.from('master_siswa').select('*');
-          if (sError) throw sError;
-          
-          const joinedData = iData.map((i: any) => ({
-            ...i,
-            siswa: sData?.find((s: any) => s.id === i.siswa_id) || { id: i.siswa_id, nama: 'Unknown', kelas: '-' }
-          }));
+          const rawSiswaMap = await fetchAllMasterSiswaRawMap();
+          const joinedData = iData
+            .map((i: any) => {
+              const matched = rawSiswaMap.get(String(i.siswa_id));
+              if (!matched || !isValidDisplayName(matched.nama)) return null;
+              return { ...i, siswa: matched };
+            })
+            .filter(Boolean);
           setPendingIzin(joinedData as IzinWithSiswa[]);
         }
       } else {
@@ -399,10 +400,12 @@ export default function FormOperatorIzin() {
         
         const pending = localData
           .filter((d: any) => d.status === 'Menunggu')
-          .map((d: any) => ({
-            ...d,
-            siswa: localSiswa.find((s: any) => s.id === d.siswa_id) || { id: d.siswa_id, nama: 'Unknown', kelas: '-' }
-          }))
+          .map((d: any) => {
+            const matched = localSiswa.find((s: any) => s.id === d.siswa_id);
+            if (!matched || !isValidDisplayName(matched.nama)) return null;
+            return { ...d, siswa: matched };
+          })
+          .filter(Boolean)
           .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
           
         setPendingIzin(pending);

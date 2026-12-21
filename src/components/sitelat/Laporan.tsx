@@ -1,7 +1,7 @@
 import { addExcelHeaderAndLogos, applyColorfulTableStyle } from '../../lib/excelUtils';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { supabase } from '../../lib/supabase';
+import { supabase, fetchAllMasterSiswaRawMap, isValidDisplayName } from '../../lib/supabase';
 import { safeUUID } from '../../lib/safeUuid';
 import { TransaksiWithSiswa, Siswa } from '../../types/sitelat';
 import { Search, Trash2, Edit2, Save, X, Download, Upload, ChevronDown } from 'lucide-react';
@@ -9,13 +9,11 @@ import { format } from 'date-fns';
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import TahunAjaranModal from '../common/TahunAjaranModal';
+import { SITELAT_ALASAN_OPTIONS } from './Pencatatan';
 
 const ALASAN_OPTIONS = [
-  "Ketiduran",
-  "Ban Bocor",
-  "Mengantar adik",
-  "Tugas dari Guru",
-  "Lainnya"
+  ...SITELAT_ALASAN_OPTIONS,
+  'Lainnya'
 ];
 
 export default function Laporan({ user }: { user?: any }) {
@@ -80,6 +78,7 @@ export default function Laporan({ user }: { user?: any }) {
           setAvailablePeriodes(['2026', '2025']);
         }
 
+        const rawSiswaMap = await fetchAllMasterSiswaRawMap();
         let siswaQuery = supabase.from('master_siswa').select('*');
         if (selectedPeriode !== 'ALL') {
           siswaQuery = siswaQuery.eq('periode', selectedPeriode);
@@ -88,23 +87,45 @@ export default function Laporan({ user }: { user?: any }) {
         if (sError) console.error("Error fetching master_siswa:", sError);
         if (sData) setSiswaList(sData);
 
-        const { data: tData, error: tError } = await supabase
-          .from('transaksi_terlambat')
-          .select(`*`)
-          .order('tanggal', { ascending: false })
-          .order('jam', { ascending: false });
+        const pageSize = 1000;
+        let from = 0;
+        let hasMore = true;
+        let tData: any[] = [];
+        let tError: any = null;
+        while (hasMore) {
+          const { data: chunk, error } = await supabase
+            .from('transaksi_terlambat')
+            .select(`*`)
+            .order('tanggal', { ascending: false })
+            .order('jam', { ascending: false })
+            .range(from, from + pageSize - 1);
+          if (error) {
+            tError = error;
+            break;
+          }
+          const rows = chunk || [];
+          tData = tData.concat(rows);
+          hasMore = rows.length === pageSize;
+          from += pageSize;
+        }
           
         if (tError) {
           console.error("Error fetching transaksi_terlambat:", tError);
           alert(`Gagal memuat data laporan: ${tError.message}`);
         }
         
-        if (tData) {
-          const joinedData = tData.map(t => ({
-            ...t,
-            siswa: sData?.find(s => s.id === t.siswa_id)
-          })).filter(t => t.siswa !== undefined);
+        if (tData.length > 0) {
+          const joinedData = tData
+            .map(t => {
+              const matched = rawSiswaMap.get(String(t.siswa_id)) || sData?.find(s => s.id === t.siswa_id);
+              if (!matched || !isValidDisplayName(matched.nama)) return null;
+              if (selectedPeriode !== 'ALL' && (matched.periode || '2026') !== selectedPeriode) return null;
+              return { ...t, siswa: matched };
+            })
+            .filter(Boolean);
           setTransaksi(joinedData as TransaksiWithSiswa[]);
+        } else {
+          setTransaksi([]);
         }
       } else {
         const rawLocalSiswa = JSON.parse(localStorage.getItem('sitelat_siswa') || '[]');
@@ -114,14 +135,17 @@ export default function Laporan({ user }: { user?: any }) {
         setAvailablePeriodes(distinctPeriodes as string[]);
 
         const localSiswa = rawLocalSiswa
-          .filter((s: any) => selectedPeriode === 'ALL' || (s.periode || '2026') === selectedPeriode);
+          .filter((s: any) => isValidDisplayName(s?.nama) && (selectedPeriode === 'ALL' || (s.periode || '2026') === selectedPeriode));
         setSiswaList(localSiswa);
         
         const localTrans = JSON.parse(localStorage.getItem('sitelat_transaksi') || '[]');
-        const transWithSiswa = localTrans.map((t: any) => ({
-          ...t,
-          siswa: localSiswa.find((s: any) => s.id === t.siswa_id)
-        })).filter((t: any) => t.siswa !== undefined)
+        const transWithSiswa = localTrans
+          .map((t: any) => {
+            const matched = localSiswa.find((s: any) => s.id === t.siswa_id);
+            if (!matched || !isValidDisplayName(matched.nama)) return null;
+            return { ...t, siswa: matched };
+          })
+          .filter(Boolean)
           .sort((a: any, b: any) => new Date(`${b.tanggal}T${b.jam}`).getTime() - new Date(`${a.tanggal}T${a.jam}`).getTime());
         setTransaksi(transWithSiswa);
       }

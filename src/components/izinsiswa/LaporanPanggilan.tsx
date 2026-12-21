@@ -2,7 +2,7 @@ import { addExcelHeaderAndLogos, applyColorfulTableStyle } from '../../lib/excel
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../../lib/supabase';
+import { supabase, fetchAllMasterSiswaRawMap, isValidDisplayName } from '../../lib/supabase';
 import { IzinWithSiswa } from '../../types/izinsiswa';
 import { AlertTriangle, Download, Filter, ChevronDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -59,14 +59,11 @@ export default function LaporanPanggilan() {
         if (endDate) query = query.lte('tanggal_mulai', endDate);
         const { data: iData } = await query;
         
-        let sQuery = supabase.from('master_siswa').select('*');
-        if (selectedPeriode !== 'ALL') {
-          sQuery = sQuery.eq('periode', selectedPeriode);
-        }
-        const { data: sData } = await sQuery;
-        
+        const rawSiswaMap = await fetchAllMasterSiswaRawMap();
         if (iData) allIzin = iData;
-        if (sData) allSiswa = sData;
+        allSiswa = Array.from(rawSiswaMap.values()).filter(
+          (s: any) => selectedPeriode === 'ALL' || (s.periode || '2026') === selectedPeriode
+        );
       } else {
         const localData = JSON.parse(localStorage.getItem('izinsiswa_data') || '[]');
         allIzin = localData.filter((d: any) => {
@@ -76,25 +73,31 @@ export default function LaporanPanggilan() {
           return true;
         });
         allSiswa = (JSON.parse(localStorage.getItem('sitelat_siswa') || '[]'))
-          .filter((s: any) => selectedPeriode === 'ALL' || (s.periode || '2025') === selectedPeriode);
+          .filter((s: any) => isValidDisplayName(s?.nama) && (selectedPeriode === 'ALL' || (s.periode || '2026') === selectedPeriode));
       }
 
-      // Group by siswa_id
-      const counts: Record<string, number> = {};
+      const siswaMap = new Map<string, any>(allSiswa.map((s: any) => [String(s.id), s]));
+
+      // Group by canonical student identity & exclude Unknown
+      const grouped = new Map<string, { siswa: any; totalIzin: number }>();
       allIzin.forEach(izin => {
-        counts[izin.siswa_id] = (counts[izin.siswa_id] || 0) + 1;
+        const siswa = siswaMap.get(String(izin.siswa_id));
+        if (!siswa || !isValidDisplayName(siswa.nama)) return;
+        const nis = String(siswa.nis || '').trim();
+        const key = nis
+          ? `NIS_${nis}`
+          : `${String(siswa.nama).trim().toLowerCase()}__${String(siswa.kelas || '').trim().toUpperCase()}`;
+        const existing = grouped.get(key);
+        if (existing) {
+          existing.totalIzin += 1;
+        } else {
+          grouped.set(key, { siswa, totalIzin: 1 });
+        }
       });
 
       // Filter > 5
-      const panggilanList = Object.entries(counts)
-        .filter(([siswa_id, count]) => {
-          const studentExists = allSiswa.some(s => s.id === siswa_id);
-          return count > 5 && studentExists;
-        })
-        .map(([siswa_id, count]) => {
-          const siswa = allSiswa.find(s => s.id === siswa_id) || { id: siswa_id, nama: 'Unknown', kelas: '-' };
-          return { siswa, totalIzin: count };
-        })
+      const panggilanList = Array.from(grouped.values())
+        .filter((entry) => entry.totalIzin > 5)
         .sort((a, b) => b.totalIzin - a.totalIzin);
 
       setData(panggilanList);

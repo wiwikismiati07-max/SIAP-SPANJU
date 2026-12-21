@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { addExcelHeaderAndLogos, applyColorfulTableStyle } from '../../lib/excelUtils';
 import { Download, BarChart3, AlertCircle, X } from 'lucide-react';
-import { supabase, fetchAllSiswa, normalizeKelasKey } from '../../lib/supabase';
+import { supabase, fetchAllSiswa, fetchAllMasterSiswaRawMap, normalizeKelasKey, isValidDisplayName } from '../../lib/supabase';
 import { AgamaAbsensi } from '../../types/keagamaan';
 import { format, parseISO } from 'date-fns';
 import ExcelJS from 'exceljs';
@@ -91,9 +91,13 @@ const KeagamaanLaporan: React.FC<{ user?: any }> = () => {
         setAvailablePeriodes(distinctPeriodes);
       }
 
+      const rawSiswaMap = await fetchAllMasterSiswaRawMap();
       const siswaMap = new Map<string, any>();
+      rawSiswaMap.forEach((val, key) => siswaMap.set(key, val));
       allSiswa.forEach(s => {
-        if (s.id) siswaMap.set(String(s.id), s);
+        if (s.id && isValidDisplayName(s.nama) && !siswaMap.has(String(s.id))) {
+          siswaMap.set(String(s.id), s);
+        }
       });
 
       const progMap = new Map<string, any>();
@@ -106,19 +110,20 @@ const KeagamaanLaporan: React.FC<{ user?: any }> = () => {
         if (g.id) guruMap.set(String(g.id), g);
       });
 
-      const joined = (rData || []).map(item => {
-        const s = siswaMap.get(String(item.siswa_id)) || item.siswa;
-        const p = progMap.get(String(item.kegiatan_id)) || item.kegiatan;
-        const g = guruMap.get(String(item.wali_kelas_id)) || item.wali_kelas;
-        return {
-          ...item,
-          siswa: s
-            ? { ...s, kelas: normalizeKelasKey(s.kelas || '') }
-            : { nama: 'Unknown', kelas: '-', periode: '2026' },
-          kegiatan: p || { nama_kegiatan: 'Kegiatan Keagamaan' },
-          wali_kelas: g || { nama_guru: '-' }
-        };
-      });
+      const joined = (rData || [])
+        .map(item => {
+          const s = siswaMap.get(String(item.siswa_id)) || item.siswa;
+          if (!s || !isValidDisplayName(s.nama)) return null;
+          const p = progMap.get(String(item.kegiatan_id)) || item.kegiatan;
+          const g = guruMap.get(String(item.wali_kelas_id)) || item.wali_kelas;
+          return {
+            ...item,
+            siswa: { ...s, kelas: normalizeKelasKey(s.kelas || '') },
+            kegiatan: p || { nama_kegiatan: 'Kegiatan Keagamaan' },
+            wali_kelas: g || { nama_guru: '-' }
+          };
+        })
+        .filter(Boolean) as any[];
 
       setRawData(joined);
       setSelectedRecapMonth('ALL');

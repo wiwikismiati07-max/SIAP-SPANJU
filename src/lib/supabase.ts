@@ -492,6 +492,87 @@ export const fetchAllSiswa = async (): Promise<any[]> => {
     if (kDiff !== 0) return kDiff;
     return (a.nama || '').localeCompare(b.nama || '');
   });
-
-  return filtered;
 };
+
+/**
+ * Mengecek apakah nama siswa valid untuk ditampilkan (bukan kosong atau "Unknown").
+ */
+export const isValidDisplayName = (nama?: string | null): boolean => {
+  const clean = String(nama || '').trim();
+  if (!clean) return false;
+  const lower = clean.toLowerCase();
+  return lower !== 'unknown' && lower !== '-' && lower !== 'null' && lower !== 'undefined';
+};
+
+/**
+ * Mengambil seluruh baris master_siswa mentah (tanpa deduplikasi/pemotongan)
+ * sebagai Map<id, siswa> agar setiap siswa_id transaksi selalu cocok dengan nama aslinya.
+ */
+export const fetchAllMasterSiswaRawMap = async (): Promise<Map<string, any>> => {
+  const map = new Map<string, any>();
+  const client = getSupabase();
+
+  if (client) {
+    let page = 0;
+    const pageSize = 1000;
+    let hasMore = true;
+
+    while (hasMore) {
+      const { data, error } = await client
+        .from('master_siswa')
+        .select('*')
+        .range(page * pageSize, (page + 1) * pageSize - 1)
+        .setHeader('x-raw-master-siswa', 'true');
+
+      if (error || !data || data.length === 0) {
+        hasMore = false;
+      } else {
+        data.forEach((s: any) => {
+          if (!s?.id || !isValidSiswa(s) || !isValidDisplayName(s.nama)) return;
+          map.set(String(s.id), {
+            ...s,
+            nama: String(s.nama).trim(),
+            kelas: normalizeKelasKey(s.kelas),
+            periode: String(s.periode || '2026').trim(),
+            nis: String(s.nis || '').trim()
+          });
+        });
+        if (data.length < pageSize) {
+          hasMore = false;
+        } else {
+          page++;
+          if (page > 15) hasMore = false;
+        }
+      }
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = localStorage.getItem('sitelat_siswa') || localStorage.getItem('master_siswa');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((s: any) => {
+            if (!s?.id || !isValidSiswa(s) || !isValidDisplayName(s.nama)) return;
+            const idKey = String(s.id);
+            if (!map.has(idKey)) {
+              map.set(idKey, {
+                ...s,
+                nama: String(s.nama).trim(),
+                kelas: normalizeKelasKey(s.kelas),
+                periode: String(s.periode || '2026').trim(),
+                nis: String(s.nis || '').trim()
+              });
+            }
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return map;
+};
+

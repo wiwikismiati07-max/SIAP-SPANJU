@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { supabase, fetchAllSiswa } from '../../lib/supabase';
+import { supabase, fetchAllSiswa, fetchAllMasterSiswaRawMap, isValidDisplayName } from '../../lib/supabase';
 import { TransaksiWithSiswa } from '../../types/sitelat';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { Users, UserX, Clock, PhoneCall, Download, BarChart as BarChartIcon, ChevronDown, ChevronRight, FileText, Trophy, Star, TrendingUp, Calculator } from 'lucide-react';
@@ -109,7 +109,10 @@ export default function Dashboard() {
         }
 
         // Fetch total students for selectedPeriode using fetchAllSiswa (validated & deduplicated)
-        const allValidSiswa = await fetchAllSiswa();
+        const [allValidSiswa, rawSiswaMap] = await Promise.all([
+          fetchAllSiswa(),
+          fetchAllMasterSiswaRawMap()
+        ]);
         const sData = selectedPeriode === 'ALL'
           ? allValidSiswa
           : allValidSiswa.filter(s => (s.periode || '2026').toString().trim() === selectedPeriode);
@@ -117,17 +120,38 @@ export default function Dashboard() {
         activeSiswaList = sData;
         setTotalSiswa(sData.length);
 
-        // Fetch today's latecomers (unique students)
+        const siswaById = new Map<string, any>();
+        rawSiswaMap.forEach((val, key) => siswaById.set(key, val));
+        sData.forEach(s => {
+          if (s?.id && isValidDisplayName(s.nama) && !siswaById.has(String(s.id))) {
+            siswaById.set(String(s.id), s);
+          }
+        });
+
+        const getCanonicalStudentKey = (s: any, fallbackId: string) => {
+          const nis = String(s?.nis || '').trim();
+          if (nis) return `NIS_${nis}`;
+          const nm = String(s?.nama || '').trim().toLowerCase();
+          const kls = String(s?.kelas || '').trim().toUpperCase();
+          return nm ? `NAME_${nm}__${kls}` : fallbackId;
+        };
+
+        // Fetch today's latecomers (unique valid students)
         const { data: todayData } = await supabase
           .from('transaksi_terlambat')
           .select('siswa_id')
           .eq('tanggal', today);
 
-        const activeSiswaIds = new Set(sData.map(s => s.id));
-        todayLateIds = (todayData || [])
-          .map(t => t.siswa_id)
-          .filter(id => selectedPeriode === 'ALL' || activeSiswaIds.has(id));
-        setTerlambatHariIni(new Set(todayLateIds).size);
+        const todayCanonicalKeys = new Set<string>();
+        todayLateIds = [];
+        (todayData || []).forEach(t => {
+          const matched = siswaById.get(String(t.siswa_id));
+          if (!matched || !isValidDisplayName(matched.nama)) return;
+          if (selectedPeriode !== 'ALL' && (matched.periode || '2026') !== selectedPeriode) return;
+          todayLateIds.push(String(t.siswa_id));
+          todayCanonicalKeys.add(getCanonicalStudentKey(matched, String(t.siswa_id)));
+        });
+        setTerlambatHariIni(todayCanonicalKeys.size);
 
         // Paginated fetch for union of [rangeStart, rangeEnd] and 30-day rolling window
         const pageSize = 1000;
@@ -151,15 +175,17 @@ export default function Dashboard() {
           from += pageSize;
         }
 
-        const siswaById = new Map(sData.map(s => [s.id, s]));
-        let joinedAll = fetchedAll.map(t => ({
-          ...t,
-          siswa: siswaById.get(t.siswa_id) || { id: t.siswa_id, nama: 'Unknown', kelas: '-', periode: '2026' }
-        }));
+        let joinedAll = fetchedAll
+          .map(t => {
+            const matched = siswaById.get(String(t.siswa_id));
+            if (!matched || !isValidDisplayName(matched.nama)) return null;
+            return { ...t, siswa: matched };
+          })
+          .filter(Boolean) as TransaksiWithSiswa[];
         if (selectedPeriode !== 'ALL') {
-          joinedAll = joinedAll.filter(t => (t.siswa?.periode || '2026') === selectedPeriode);
+          joinedAll = joinedAll.filter(t => ((t.siswa as any)?.periode || '2026') === selectedPeriode);
         }
-        allWindowTransaksi = joinedAll as TransaksiWithSiswa[];
+        allWindowTransaksi = joinedAll;
       } else {
         // Fallback to local storage
         const localSiswa = JSON.parse(localStorage.getItem('sitelat_siswa') || '[]');
@@ -175,18 +201,26 @@ export default function Dashboard() {
         setTotalSiswa(filteredLocalSiswa.length);
 
         const localTrans = JSON.parse(localStorage.getItem('sitelat_transaksi') || '[]');
-        const activeSiswaIds = new Set(filteredLocalSiswa.map((s: any) => s.id));
-        const todayTrans = localTrans.filter((t: any) => t.tanggal === today && (selectedPeriode === 'ALL' || activeSiswaIds.has(t.siswa_id)));
-        todayLateIds = todayTrans.map((t: any) => t.siswa_id);
+        const siswaById = new Map<string, any>();
+        localSiswa.forEach((s: any) => {
+          if (s?.id && isValidDisplayName(s.nama)) siswaById.set(String(s.id), s);
+        });
+        const todayTrans = localTrans.filter((t: any) => {
+          const matched = siswaById.get(String(t.siswa_id));
+          if (!matched || !isValidDisplayName(matched.nama)) return false;
+          return t.tanggal === today && (selectedPeriode === 'ALL' || (matched.periode || '2026') === selectedPeriode);
+        });
+        todayLateIds = todayTrans.map((t: any) => String(t.siswa_id));
         setTerlambatHariIni(new Set(todayLateIds).size);
 
-        const siswaById = new Map(filteredLocalSiswa.map((s: any) => [s.id, s]));
         let filteredTrans = localTrans
           .filter((t: any) => t.tanggal >= fetchStart && t.tanggal <= rangeEnd)
-          .map((t: any) => ({
-            ...t,
-            siswa: siswaById.get(t.siswa_id) || localSiswa.find((s: any) => s.id === t.siswa_id) || { id: t.siswa_id, nama: 'Unknown', kelas: '-', periode: '2026' }
-          }))
+          .map((t: any) => {
+            const matched = siswaById.get(String(t.siswa_id));
+            if (!matched || !isValidDisplayName(matched.nama)) return null;
+            return { ...t, siswa: matched };
+          })
+          .filter(Boolean)
           .sort((a: any, b: any) => new Date(`${b.tanggal}T${b.jam}`).getTime() - new Date(`${a.tanggal}T${a.jam}`).getTime());
 
         if (selectedPeriode !== 'ALL') {
@@ -239,15 +273,19 @@ export default function Dashboard() {
         console.warn('Gagal memuat kalender_belajar, menggunakan pengecualian hari Minggu:', calErr);
       }
 
-      // Group unique late students per day across fetchStart..rangeEnd
+      // Group unique late students per day across fetchStart..rangeEnd (merged by canonical student identity)
       const lateStudentsByDate = new Map<string, Set<string>>();
       allWindowTransaksi.forEach(t => {
         const tgl = String(t.tanggal || '').slice(0, 10);
-        if (!tgl) return;
+        if (!tgl || !t.siswa || !isValidDisplayName(t.siswa.nama)) return;
         if (!lateStudentsByDate.has(tgl)) {
           lateStudentsByDate.set(tgl, new Set<string>());
         }
-        lateStudentsByDate.get(tgl)!.add(String(t.siswa_id));
+        const nis = String((t.siswa as any).nis || '').trim();
+        const studentKey = nis
+          ? `NIS_${nis}`
+          : `${String(t.siswa.nama).trim().toLowerCase()}__${String(t.siswa.kelas || '').trim().toUpperCase()}`;
+        lateStudentsByDate.get(tgl)!.add(studentKey);
       });
 
       const wajibHadirPerHari = activeSiswaList.length;
@@ -357,23 +395,32 @@ export default function Dashboard() {
     };
   });
 
-  // Calculate frequent latecomers
-  const lateCounts = transaksi.reduce((acc, t) => {
-    if (t.siswa) {
-      acc[t.siswa.id] = (acc[t.siswa.id] || 0) + 1;
+  // Calculate frequent latecomers (grouped by canonical student identity & excluding Unknown)
+  const frequentMap = new Map<string, { id: string; nama: string; kelas: string; count: number }>();
+  transaksi.forEach((t) => {
+    if (!t.siswa || !isValidDisplayName(t.siswa.nama)) return;
+    const nis = String((t.siswa as any).nis || '').trim();
+    const key = nis
+      ? `NIS_${nis}`
+      : `${String(t.siswa.nama).trim().toLowerCase()}__${String(t.siswa.kelas || '').trim().toUpperCase()}`;
+    const existing = frequentMap.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      frequentMap.set(key, {
+        id: key,
+        nama: String(t.siswa.nama).trim(),
+        kelas: String(t.siswa.kelas || '-').trim(),
+        count: 1
+      });
     }
-    return acc;
-  }, {} as Record<string, number>);
+  });
 
-  const frequentLatecomers = Object.entries(lateCounts)
-    .filter(([_, count]) => (count as number) > 2)
-    .map(([id, count]) => {
-      const siswa = transaksi.find(t => t.siswa?.id === id)?.siswa;
-      return { ...siswa, count };
-    })
+  const frequentLatecomers = Array.from(frequentMap.values())
+    .filter((s) => s.count > 2)
     .sort((a, b) => b.count - a.count);
 
-  const uniqueTerlambatCount = new Set(transaksi.map(t => t.siswa_id)).size;
+  const uniqueTerlambatCount = frequentMap.size;
   const tepatWaktuCount = formulaMetrics.isSingleDay
     ? formulaMetrics.tepatWaktuHarianCount
     : formulaMetrics.rataRataSiswaTepatWaktuPerHari;
