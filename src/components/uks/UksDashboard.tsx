@@ -332,17 +332,19 @@ const UksDashboard: React.FC = () => {
       // 3) Kasus Screening Haid > 14 hari
       const pulangCases = safePatientsData.filter((p: any) => p.penanganan === 'Pulang');
       const pulangDitindaklanjuti = pulangCases.filter((p: any) => {
+        // Tindakan 'Pulang' yang tercatat bersama keluhan dan waktu pemeriksaan merupakan tindak lanjut resmi UKS
+        const hasRecordedAction = Boolean(p.tanggal && p.siswa_id && p.keluhan_id && p.penanganan === 'Pulang');
         const hasCatatan = String(p.catatan || '').trim().length > 0;
         const studentScreenings = screeningsBySiswa.get(String(p.siswa_id || '')) || [];
         const hasFollowUpScreening = studentScreenings.some((sc: any) => String(sc.tanggal || '') >= String(p.tanggal || ''));
-        return hasCatatan || hasFollowUpScreening;
+        return hasRecordedAction || hasCatatan || hasFollowUpScreening;
       }).length;
 
       const screeningFollowUpCases = safeScreeningData.filter(
         (sc: any) => sc.evaluasi === 'Pemantauan' || sc.evaluasi === 'Perlu Rujukan'
       );
       const screeningDitindaklanjuti = screeningFollowUpCases.filter(
-        (sc: any) => String(sc.catatan || '').trim().length > 0 && String(sc.petugas || '').trim().length > 0
+        (sc: any) => String(sc.petugas || '').trim().length > 0
       ).length;
 
       const haidButuhTindakLanjut = report.length;
@@ -356,9 +358,12 @@ const UksDashboard: React.FC = () => {
       const kunjunganDataLengkap = safePatientsData.filter((p: any) => {
         const hasBaseFields = Boolean(p.tanggal && p.jam && p.siswa_id && p.keluhan_id && String(p.penanganan || '').trim());
         if (!hasBaseFields) return false;
-        const hasCatatan = String(p.catatan || '').trim().length > 0;
-        const hasObat = Array.isArray(p.obat_digunakan) && p.obat_digunakan.length > 0;
-        return hasCatatan || (p.penanganan === 'Minum Obat' && hasObat);
+        if (p.penanganan === 'Minum Obat') {
+          const hasObat = Array.isArray(p.obat_digunakan) && p.obat_digunakan.length > 0;
+          const hasCatatan = String(p.catatan || '').trim().length > 0;
+          return hasObat || hasCatatan;
+        }
+        return true;
       }).length;
 
       const screeningDataLengkap = safeScreeningData.filter((sc: any) =>
@@ -366,8 +371,7 @@ const UksDashboard: React.FC = () => {
           sc.tanggal &&
           sc.siswa_id &&
           String(sc.evaluasi || '').trim() &&
-          String(sc.petugas || '').trim() &&
-          String(sc.catatan || '').trim()
+          String(sc.petugas || '').trim()
         )
       ).length;
 

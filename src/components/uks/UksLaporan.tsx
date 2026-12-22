@@ -100,16 +100,18 @@ const UksLaporan: React.FC = () => {
           .select(`
             *,
             obat:uks_obat(nama_obat, satuan),
-            kunjungan:uks_kunjungan(
+            kunjungan:uks_kunjungan!inner(
               tanggal,
               siswa:master_siswa(nama, kelas, periode)
             )
           `)
-          .gte('kunjungan(tanggal)', dateRange.from)
-          .lte('kunjungan(tanggal)', dateRange.to);
+          .gte('kunjungan.tanggal', dateRange.from)
+          .lte('kunjungan.tanggal', dateRange.to);
         
         if (error) throw error;
-        return (data || []).filter(item => selectedPeriode === 'ALL' || (item.kunjungan?.siswa?.periode || '2025') === selectedPeriode);
+        return (data || [])
+          .filter(item => selectedPeriode === 'ALL' || (item.kunjungan?.siswa?.periode || '2025') === selectedPeriode)
+          .sort((a: any, b: any) => (b.kunjungan?.tanggal || '').localeCompare(a.kunjungan?.tanggal || ''));
       }
     } catch (error) {
       console.error('Error fetching report data:', error);
