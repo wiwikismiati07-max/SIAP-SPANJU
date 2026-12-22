@@ -18,16 +18,10 @@ import {
   Download,
   X,
   AlertCircle,
-  LogOut as LogOutIcon,
-  Database,
-  Copy,
-  Check,
-  RefreshCw,
-  ExternalLink
+  LogOut as LogOutIcon
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { sabdaService, BukuTamuBK, GURU_BK_OPTIONS, getDefaultGuruBK } from '../../lib/sabdaBkService';
-import { getStoredSupabaseConfig } from '../../lib/supabase';
 import BKKopSurat, { printBKReport } from './BKKopSurat';
 import BKSignaturePadModal from './BKSignaturePadModal';
 
@@ -97,19 +91,6 @@ export default function BKBukuTamu({ user }: { user?: any }) {
   const [signTargetRecord, setSignTargetRecord] = useState<BukuTamuBK | null>(null);
   const [showPrintAllModal, setShowPrintAllModal] = useState(false);
   const [printSingleItem, setPrintSingleItem] = useState<BukuTamuBK | null>(null);
-  const [tableReady, setTableReady] = useState<boolean | null>(null);
-  const [isSqlModalOpen, setIsSqlModalOpen] = useState(false);
-  const [copiedSql, setCopiedSql] = useState(false);
-  const [verifyingTable, setVerifyingTable] = useState(false);
-  const [sqlFeedback, setSqlFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-
-  const supabaseProjectRef = useMemo(() => {
-    const url = getStoredSupabaseConfig().url || 'https://ltfwkunozemldjivnqfq.supabase.co';
-    const match = url.match(/https?:\/\/([a-z0-9-]+)\.supabase\.co/i);
-    return match?.[1] || 'ltfwkunozemldjivnqfq';
-  }, []);
-  const supabaseSqlEditorUrl = `https://supabase.com/dashboard/project/${supabaseProjectRef}/sql/new`;
-  const supabaseTableEditorUrl = `https://supabase.com/dashboard/project/${supabaseProjectRef}/editor`;
 
   const createEmptyForm = () => {
     const today = getTodayISO();
@@ -137,62 +118,12 @@ export default function BKBukuTamu({ user }: { user?: any }) {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [data, exists] = await Promise.all([
-        sabdaService.getBukuTamu(),
-        sabdaService.checkBukuTamuTableExists()
-      ]);
+      const data = await sabdaService.getBukuTamu();
       setRecords(data);
-      setTableReady(exists);
     } catch (err) {
       console.error('Gagal memuat Buku Tamu BK:', err);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleCopySql = async () => {
-    try {
-      await navigator.clipboard.writeText(sabdaService.bukuTamuSqlSchema);
-      setCopiedSql(true);
-      setTimeout(() => setCopiedSql(false), 2500);
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleVerifySupabaseTable = async () => {
-    setVerifyingTable(true);
-    setSqlFeedback(null);
-    try {
-      const res = await sabdaService.verifyAndSyncBukuTamuTable();
-      if (!res.exists) {
-        setTableReady(false);
-        setSqlFeedback({
-          type: 'error',
-          text:
-            res.errorMessage ||
-            `Tabel ${sabdaService.bukuTamuTableName} belum terdeteksi di Supabase. Pastikan Anda sudah menekan Run di SQL Editor.`
-        });
-        return;
-      }
-      setTableReady(true);
-      await loadData();
-      setIsSqlModalOpen(false);
-      setStatusMsg({
-        type: 'success',
-        text:
-          res.syncedCount > 0
-            ? `Tabel ${sabdaService.bukuTamuTableName} aktif di Supabase Table Editor dan ${res.syncedCount} data SIAP SPANJU berhasil disinkronkan!`
-            : `Tabel ${sabdaService.bukuTamuTableName} berhasil terhubung ke Supabase Table Editor (terpisah dari buku_tamu Sahabat Siswa).`
-      });
-      setTimeout(() => setStatusMsg(null), 5000);
-    } catch (err: any) {
-      setSqlFeedback({
-        type: 'error',
-        text: err?.message || 'Gagal memverifikasi tabel Supabase.'
-      });
-    } finally {
-      setVerifyingTable(false);
     }
   };
 
@@ -401,22 +332,6 @@ export default function BKBukuTamu({ user }: { user?: any }) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => {
-              setSqlFeedback(null);
-              setIsSqlModalOpen(true);
-            }}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition-colors ${
-              tableReady === false
-                ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
-                : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200'
-            }`}
-            title="Lihat SQL dan status tabel bk_buku_tamu_siap_spanju di Supabase Table Editor"
-          >
-            <Database size={14} />
-            <span>{tableReady === false ? 'Buat Tabel Supabase' : 'SQL Tabel Supabase'}</span>
-          </button>
-          <button
-            type="button"
             onClick={handleExportExcel}
             disabled={filteredRecords.length === 0}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition-colors disabled:opacity-50"
@@ -435,38 +350,6 @@ export default function BKBukuTamu({ user }: { user?: any }) {
           </button>
         </div>
       </div>
-
-      {/* Info Banner if bk_buku_tamu_siap_spanju not yet created in Supabase Table Editor */}
-      {tableReady === false && (
-        <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5 text-xs text-amber-900">
-            <Database size={16} className="text-amber-600 shrink-0 mt-0.5" />
-            <div className="leading-relaxed">
-              <span className="font-black">Tabel Supabase khusus SIAP SPANJU belum dibuat di Table Editor:</span>{' '}
-              Jalankan SQL tabel{' '}
-              <code className="font-mono font-bold bg-white px-1.5 py-0.5 rounded border border-amber-200">
-                bk_buku_tamu_siap_spanju
-              </code>{' '}
-              agar inputan tamu SIAP SPANJU tampil di Table Editor dan terpisah 100% dari tabel{' '}
-              <code className="font-mono font-bold bg-white px-1 py-0.5 rounded border border-amber-200">
-                buku_tamu
-              </code>{' '}
-              milik Aplikasi Sahabat Siswa.
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setSqlFeedback(null);
-              setIsSqlModalOpen(true);
-            }}
-            className="shrink-0 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black uppercase tracking-wider shadow-xs transition-colors"
-          >
-            <Database size={14} />
-            <span>Salin SQL &amp; Buat Tabel</span>
-          </button>
-        </div>
-      )}
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -1264,154 +1147,6 @@ export default function BKBukuTamu({ user }: { user?: any }) {
                     <p className="font-bold underline">{printSingleItem.nama_pengunjung}</p>
                   </div>
                 </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* Dedicated SQL & Table Editor Modal for bk_buku_tamu_siap_spanju */}
-      {isSqlModalOpen && (
-        <div
-          className="fixed inset-0 z-[90] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-          onClick={() => setIsSqlModalOpen(false)}
-        >
-          <div
-            className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-                  <Database size={20} />
-                </div>
-                <div>
-                  <h3 className="text-base font-black text-slate-900">
-                    SQL &amp; Table Editor Supabase — Buku Tamu SIAP SPANJU
-                  </h3>
-                  <p className="text-xs text-slate-500 font-medium">
-                    Tabel:{' '}
-                    <span className="font-mono font-bold text-blue-700">
-                      public.{sabdaService.bukuTamuTableName}
-                    </span>{' '}
-                    (Terpisah dari <span className="font-mono font-semibold">buku_tamu</span> Sahabat Siswa)
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsSqlModalOpen(false)}
-                className="p-2 rounded-xl hover:bg-slate-100 text-slate-500"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="p-6 overflow-y-auto space-y-4">
-              <div className="rounded-2xl bg-blue-50/80 border border-blue-200 p-4 text-xs text-slate-700 space-y-1.5">
-                <div className="font-black text-blue-900">
-                  Pemisahan Data SIAP SPANJU vs Aplikasi Sahabat Siswa
-                </div>
-                <p className="leading-relaxed">
-                  Input data Buku Catatan Kunjungan / Tamu di <strong>SIAP SPANJU</strong> disimpan khusus pada tabel{' '}
-                  <code className="font-mono font-bold bg-white px-1.5 py-0.5 rounded border border-blue-200">
-                    public.bk_buku_tamu_siap_spanju
-                  </code>{' '}
-                  dengan penanda <code className="font-mono font-bold">sumber_aplikasi = &apos;SIAP_SPANJU&apos;</code>, sehingga tidak pernah tercampur dengan tabel{' '}
-                  <code className="font-mono font-bold bg-white px-1 py-0.5 rounded border border-blue-200">
-                    public.buku_tamu
-                  </code>{' '}
-                  milik Aplikasi Sahabat Siswa.
-                </p>
-              </div>
-
-              <ol className="text-xs text-slate-600 space-y-1.5 list-decimal list-inside bg-slate-50 border border-slate-200 rounded-2xl p-4 font-medium">
-                <li>
-                  Buka dashboard Supabase proyek <span className="font-bold text-slate-800">SMPN7PAS</span>, lalu buka menu{' '}
-                  <span className="font-bold text-slate-800">SQL Editor</span> (ikon <code className="px-1 py-0.5 bg-white border border-slate-200 rounded">&gt;_</code> di bawah Table Editor).
-                </li>
-                <li>
-                  Klik tombol <span className="font-bold text-slate-800">Salin SQL</span> di bawah, tempelkan ke New Query, lalu klik <span className="font-bold text-slate-800">Run</span>.
-                </li>
-                <li>
-                  Kembali ke sini lalu klik <span className="font-bold text-slate-800">Cek &amp; Hubungkan Table Editor</span>. Tabel{' '}
-                  <code className="font-mono font-bold text-slate-800">bk_buku_tamu_siap_spanju</code> akan tampil di Table Editor dan data lama otomatis tersinkronisasi.
-                </li>
-              </ol>
-
-              <div className="relative">
-                <pre className="p-4 rounded-2xl bg-slate-900 text-emerald-300 text-[11px] font-mono overflow-x-auto leading-relaxed max-h-64">
-                  {sabdaService.bukuTamuSqlSchema}
-                </pre>
-                <button
-                  type="button"
-                  onClick={handleCopySql}
-                  className="absolute top-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold backdrop-blur-xs transition-colors"
-                >
-                  {copiedSql ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
-                  <span>{copiedSql ? 'Tersalin!' : 'Salin SQL'}</span>
-                </button>
-              </div>
-
-              {sqlFeedback && (
-                <div
-                  className={`p-3 rounded-xl border text-xs font-bold ${
-                    sqlFeedback.type === 'success'
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                      : 'bg-rose-50 border-rose-200 text-rose-700'
-                  }`}
-                >
-                  {sqlFeedback.text}
-                </div>
-              )}
-            </div>
-
-            <div className="px-6 py-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCopySql}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700"
-                >
-                  {copiedSql ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
-                  <span>{copiedSql ? 'SQL Tersalin' : 'Salin SQL'}</span>
-                </button>
-                <a
-                  href={supabaseSqlEditorUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-700"
-                >
-                  <ExternalLink size={14} />
-                  <span>Buka SQL Editor</span>
-                </a>
-                <a
-                  href={supabaseTableEditorUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-bold text-slate-600"
-                >
-                  <ExternalLink size={14} />
-                  <span>Table Editor</span>
-                </a>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsSqlModalOpen(false)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50"
-                >
-                  Tutup
-                </button>
-                <button
-                  type="button"
-                  onClick={handleVerifySupabaseTable}
-                  disabled={verifyingTable}
-                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-black uppercase tracking-wider shadow-sm transition-colors"
-                >
-                  <RefreshCw size={14} className={verifyingTable ? 'animate-spin' : ''} />
-                  <span>{verifyingTable ? 'Memeriksa...' : 'Cek & Hubungkan Table Editor'}</span>
-                </button>
               </div>
             </div>
           </div>
