@@ -4,6 +4,7 @@ import { IzinWithSiswa } from '../../types/izinsiswa';
 import { Users, UserCheck, AlertTriangle, Clock, BarChart3, TrendingUp, FileText, ChevronDown, ChevronRight, Download, Award, Calculator } from 'lucide-react';
 import { format, startOfMonth, endOfMonth, parseISO, subMonths, eachDayOfInterval } from 'date-fns';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from 'recharts';
+import { publishModuleMetric } from '../../lib/siapMetricsBus';
 
 export default function DashboardIzin() {
   const [loading, setLoading] = useState(true);
@@ -374,6 +375,25 @@ export default function DashboardIzin() {
     stats.totalKesempatanHadir > 0
       ? Math.max(0, 100 - persentaseKetidakhadiran)
       : 0;
+
+  useEffect(() => {
+    if (loading) return;
+    publishModuleMetric({
+      id: 'izinsiswa',
+      periode: selectedPeriode,
+      percentage: persentaseKeberhasilan,
+      hasData: stats.totalKesempatanHadir > 0,
+      dateStart: dateRange.start,
+      dateEnd: dateRange.end
+    });
+  }, [
+    loading,
+    selectedPeriode,
+    persentaseKeberhasilan,
+    stats.totalKesempatanHadir,
+    dateRange.start,
+    dateRange.end
+  ]);
   const kategoriKeberhasilan =
     stats.totalSiswa === 0
       ? { label: 'Belum Ada Data', textClass: 'text-slate-400', barClass: 'bg-slate-300' }

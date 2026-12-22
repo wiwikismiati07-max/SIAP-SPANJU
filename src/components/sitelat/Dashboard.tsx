@@ -4,6 +4,7 @@ import { TransaksiWithSiswa } from '../../types/sitelat';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { Users, UserX, Clock, PhoneCall, Download, BarChart as BarChartIcon, ChevronDown, ChevronRight, FileText, Trophy, Star, TrendingUp, Calculator } from 'lucide-react';
 import { format, subDays, parseISO, isAfter, isBefore, startOfDay, endOfDay, eachDayOfInterval } from 'date-fns';
+import { publishModuleMetric } from '../../lib/siapMetricsBus';
 
 interface SitelatFormulaMetrics {
   isSingleDay: boolean;
@@ -430,6 +431,26 @@ export default function Dashboard() {
   const persentaseKeberhasilan = formulaMetrics.isSingleDay
     ? formulaMetrics.persentaseTepatWaktuHarian
     : formulaMetrics.rataRataKetepatanWaktuPeriode;
+
+  useEffect(() => {
+    if (loading) return;
+    publishModuleMetric({
+      id: 'sitelat',
+      periode: selectedPeriode,
+      percentage: persentaseKeberhasilan,
+      hasData: totalSiswa > 0 && formulaMetrics.hariEfektifPeriode > 0,
+      dateStart: dateRange.start,
+      dateEnd: dateRange.end
+    });
+  }, [
+    loading,
+    selectedPeriode,
+    persentaseKeberhasilan,
+    totalSiswa,
+    formulaMetrics.hariEfektifPeriode,
+    dateRange.start,
+    dateRange.end
+  ]);
   const kategoriKeberhasilan =
     totalSiswa === 0
       ? { label: 'Belum Ada Data', textClass: 'text-slate-400', barClass: 'bg-slate-300' }

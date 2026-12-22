@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, PieChart, Pie, Legend } from 'recharts';
 import { SupabaseConfigModal } from '../common/SupabaseConfigModal';
+import { publishModuleMetric } from '../../lib/siapMetricsBus';
 
 const normalizePeriode = (p: any): string => {
   const raw = String(p || '2026').replace(/^Periode\s*/i, '').trim();
@@ -314,6 +315,16 @@ export default function DisiplinDashboard() {
   const persentasePenyelesaian = stats.totalKasus > 0 ? (stats.kasusSelesai / stats.totalKasus) * 100 : 0;
   const persentaseProses = stats.totalKasus > 0 ? (stats.kasusProses / stats.totalKasus) * 100 : 0;
   const persentaseKeberhasilan = stats.totalKasus > 0 ? persentasePenyelesaian : (totalSiswaCount > 0 ? persentaseTertib : 0);
+
+  useEffect(() => {
+    if (loading) return;
+    publishModuleMetric({
+      id: 'disiplinsiswa',
+      periode: selectedPeriode,
+      percentage: persentaseKeberhasilan,
+      hasData: stats.totalKasus > 0 || totalSiswaCount > 0
+    });
+  }, [loading, selectedPeriode, persentaseKeberhasilan, stats.totalKasus, totalSiswaCount]);
 
   const kategoriKeberhasilan = (() => {
     if (stats.totalKasus === 0) {

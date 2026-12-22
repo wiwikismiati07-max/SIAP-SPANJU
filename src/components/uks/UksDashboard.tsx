@@ -4,6 +4,7 @@ import { supabase, fetchAllSiswa, isValidDisplayName } from '../../lib/supabase'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { format, startOfMonth } from 'date-fns';
 import { id } from 'date-fns/locale';
+import { publishModuleMetric } from '../../lib/siapMetricsBus';
 
 const UksDashboard: React.FC = () => {
   const [selectedPeriode, setSelectedPeriode] = useState<string>('2026');
@@ -442,14 +443,6 @@ const UksDashboard: React.FC = () => {
     setExpandedKeys(new Set());
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-rose-600"></div>
-      </div>
-    );
-  }
-
   // Rumus A: Persentase pelayanan UKS yang ditangani
   const persentaseDitangani = stats.kasusButuhPenanganan > 0
     ? (stats.kasusDitangani / stats.kasusButuhPenanganan) * 100
@@ -474,6 +467,26 @@ const UksDashboard: React.FC = () => {
   const persentaseKeberhasilan = activeFormulaValues.length > 0
     ? activeFormulaValues.reduce((sum, val) => sum + val, 0) / activeFormulaValues.length
     : 0;
+
+  useEffect(() => {
+    if (loading) return;
+    publishModuleMetric({
+      id: 'uks',
+      periode: selectedPeriode,
+      percentage: persentaseKeberhasilan,
+      hasData: activeFormulaValues.length > 0,
+      dateStart: startDate,
+      dateEnd: endDate
+    });
+  }, [loading, selectedPeriode, persentaseKeberhasilan, activeFormulaValues.length, startDate, endDate]);
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-rose-600"></div>
+      </div>
+    );
+  }
 
   const persentaseBerobat = stats.totalSiswa > 0 ? Math.min(100, (stats.totalSiswaBerobat / stats.totalSiswa) * 100) : 0;
   const kategoriKeberhasilan =

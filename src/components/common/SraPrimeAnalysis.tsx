@@ -19,12 +19,19 @@ import {
   FileText,
   X
 } from 'lucide-react';
-import { format, startOfMonth, endOfMonth } from 'date-fns';
+import { format, startOfMonth, endOfMonth, eachDayOfInterval, parseISO } from 'date-fns';
 import { id as idLocale } from 'date-fns/locale';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import { saveAs } from 'file-saver';
-import { getSupabase, normalizeKelasKey } from '../../lib/supabase';
+import {
+  getSupabase,
+  normalizeKelasKey,
+  fetchAllSiswa,
+  fetchAllMasterSiswaRawMap,
+  isValidDisplayName
+} from '../../lib/supabase';
+import { subscribeModuleMetrics } from '../../lib/siapMetricsBus';
 
 interface SraPrimeAnalysisProps {
   onNavigate?: (appId: string) => void;
@@ -54,7 +61,7 @@ interface CachedAnalysis {
   updatedAt: string;
 }
 
-const CACHE_KEY = 'local_sra_prime_analysis_cache_v1';
+const CACHE_KEY = 'local_sra_prime_analysis_cache_v2';
 
 const normalizePeriode = (p: any, fallback = '2026'): string => {
   const raw = String(p || fallback).replace(/^Periode\s*/i, '').trim();
@@ -363,17 +370,19 @@ export default function SraPrimeAnalysis({ onNavigate }: SraPrimeAnalysisProps) 
                   : undefined;
 
           const [
-            allSiswaRaw,
+            allValidSiswaRaw,
+            rawSiswaMap,
             surveyRows,
             terlambatRows,
             izinRows,
             agamaRows,
             uksRows,
-            disiplinRows
+            screeningRows,
+            disiplinRows,
+            kalenderRows
           ] = await Promise.all([
-            fetchAllPaginated('master_siswa', 'id, nama, kelas, periode, nis', {
-              'x-raw-master-siswa': 'true'
-            }),
+            fetchAllSiswa(),
+            fetchAllMasterSiswaRawMap(),
             fetchAllPaginated('survey_responses', 'id, created_at, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10'),
             fetchAllPaginated(
               'transaksi_terlambat',
@@ -383,66 +392,100 @@ export default function SraPrimeAnalysis({ onNavigate }: SraPrimeAnalysisProps) 
             ),
             fetchAllPaginated(
               'izin_siswa',
-              'id, siswa_id, tanggal_mulai, status',
-              undefined,
-              dateRange ? { column: 'tanggal_mulai', ...dateRange } : undefined
+              'id, siswa_id, tanggal_mulai, tanggal_selesai, status'
             ),
             fetchAllPaginated(
               'agama_absensi',
-              'id, siswa_id, tanggal, alasan',
+              'id, siswa_id, tanggal, alasan, kegiatan_id',
               undefined,
               dateRange ? { column: 'tanggal', ...dateRange } : undefined
             ),
             fetchAllPaginated(
               'uks_kunjungan',
-              'id, siswa_id, tanggal, penanganan',
+              'id, siswa_id, tanggal, jam, keluhan_id, penanganan, catatan, obat_digunakan:uks_kunjungan_obat(obat_id, jumlah)',
               undefined,
               dateRange ? { column: 'tanggal', ...dateRange } : undefined
             ),
-            fetchAllPaginated('transaksi_pelanggaran', '*')
+            fetchAllPaginated(
+              'uks_screening',
+              'id, siswa_id, tanggal, evaluasi, petugas',
+              undefined,
+              dateRange ? { column: 'tanggal', ...dateRange } : undefined
+            ).catch(() => []),
+            fetchAllPaginated('transaksi_pelanggaran', 'id, siswa_id, tanggal, status'),
+            fetchAllPaginated('kalender_belajar', 'tanggal, libur').catch(() => [])
           ]);
 
-          // Build distinct periodes & clean student map
-          const realSiswa = allSiswaRaw.filter((s) => !String(s.id || '').startsWith('pad-'));
+          // Build distinct periodes & canonical student count matching fetchAllSiswa() across all 6 SIAP SPANJU apps
+          const allValidSiswa = (allValidSiswaRaw || []).filter(
+            (s: any) => !String(s.id || '').startsWith('pad-')
+          );
           const distinctPeriodes = Array.from(
-            new Set(['2026', '2025', ...realSiswa.map((s) => normalizePeriode(s.periode))])
+            new Set([
+              '2026',
+              '2025',
+              ...allValidSiswa.map((s: any) => normalizePeriode(s.periode))
+            ])
           )
             .filter(Boolean)
             .sort((a, b) => b.localeCompare(a));
 
-          const siswaMap = new Map<string, any>();
-          allSiswaRaw.forEach((s) => {
-            if (s.id) {
-              siswaMap.set(String(s.id), {
-                ...s,
-                kelas: normalizeKelasKey(s.kelas || ''),
-                periode: normalizePeriode(s.periode)
-              });
+          const siswaInPeriode = allValidSiswa.filter(
+            (s: any) => selectedPeriode === 'ALL' || normalizePeriode(s.periode) === selectedPeriode
+          );
+          const siswaCount = siswaInPeriode.length;
+
+          // Build holiday set from kalender_belajar (libur = true)
+          const holidaySet = new Set<string>();
+          (kalenderRows || []).forEach((k: any) => {
+            if (k?.libur === true && k?.tanggal) {
+              holidaySet.add(String(k.tanggal).slice(0, 10));
             }
           });
 
-          // Deduplicate real students in selected periode accurately
-          const siswaInPeriodeRaw = realSiswa.filter(
-            (s) => selectedPeriode === 'ALL' || normalizePeriode(s.periode) === selectedPeriode
-          );
-          const uniqueSiswaKeys = new Map<string, any>();
-          siswaInPeriodeRaw.forEach((s) => {
-            const p = normalizePeriode(s.periode);
-            const nis = String(s.nis || '').trim();
-            const nama = String(s.nama || '').toLowerCase().replace(/\s+/g, ' ').trim();
-            const kls = normalizeKelasKey(s.kelas || '');
-            const key = nis ? `NIS_${nis}_${p}` : `NAME_${nama}_${kls}_${p}`;
-            if (!uniqueSiswaKeys.has(key)) uniqueSiswaKeys.set(key, s);
-          });
-          const siswaCount = uniqueSiswaKeys.size;
-
-          const belongsToPeriode = (siswaId: any) => {
-            if (selectedPeriode === 'ALL') return true;
-            const st = siswaMap.get(String(siswaId));
-            return st ? normalizePeriode(st.periode) === selectedPeriode : true;
+          const resolveValidStudent = (siswaId: any) => {
+            const st = rawSiswaMap.get(String(siswaId));
+            if (!st || !isValidDisplayName(st.nama)) return null;
+            return {
+              ...st,
+              kelas: normalizeKelasKey(st.kelas || ''),
+              periode: normalizePeriode(st.periode)
+            };
           };
 
-          // 1. Survey Kepuasan Layanan
+          const matchesSelectedPeriode = (st: any) =>
+            selectedPeriode === 'ALL' || normalizePeriode(st?.periode) === selectedPeriode;
+
+          const getEffectiveDays = (startStr: string, endStr: string): string[] => {
+            if (!startStr || !endStr || startStr > endStr) return [];
+            try {
+              return eachDayOfInterval({
+                start: parseISO(startStr),
+                end: parseISO(endStr)
+              })
+                .filter((day) => {
+                  const dateStr = format(day, 'yyyy-MM-dd');
+                  return day.getDay() !== 0 && !holidaySet.has(dateStr);
+                })
+                .map((day) => format(day, 'yyyy-MM-dd'));
+            } catch {
+              return [];
+            }
+          };
+
+          // Determine effective evaluation window (capped at today when range spans into future)
+          const evalStart =
+            dateRange?.start ||
+            `${selectedPeriode === 'ALL' ? format(now, 'yyyy') : selectedPeriode}-01-01`;
+          const rawEvalEnd = dateRange?.end || todayStr;
+          const evalEnd = evalStart <= todayStr && rawEvalEnd > todayStr ? todayStr : rawEvalEnd;
+          const effectiveDays = getEffectiveDays(evalStart, evalEnd);
+          const effectiveDateSet = new Set<string>(effectiveDays);
+          const hariEfektif = effectiveDays.length;
+
+          // =====================================================================
+          // 1. Survey Kepuasan Layanan (Exact formula from SurveyApp.tsx)
+          // =====================================================================
           const filteredSurveys =
             scope === 'today'
               ? surveyRows.filter((r) => String(r.created_at || '').slice(0, 10) === todayStr)
@@ -462,35 +505,274 @@ export default function SraPrimeAnalysis({ onNavigate }: SraPrimeAnalysisProps) 
           const surveyMaxScore = totalResponden * 10 * 5;
           const surveyPct = surveyMaxScore > 0 ? (surveyScoreSum / surveyMaxScore) * 100 : 0;
 
-          // 2. Si-Telat
-          const terlambatInPeriode = terlambatRows.filter((t) => belongsToPeriode(t.siswa_id));
-          const uniqueTerlambat = new Set(terlambatInPeriode.map((t) => String(t.siswa_id))).size;
-          const tepatWaktu = Math.max(0, siswaCount - uniqueTerlambat);
-          const sitelatPct = siswaCount > 0 ? (tepatWaktu / siswaCount) * 100 : 0;
+          // =====================================================================
+          // 2. Si-Telat (Exact formula from sitelat/Dashboard.tsx)
+          //    100% - rata-rata persentase keterlambatan harian pada hari efektif
+          // =====================================================================
+          const lateStudentsByDate = new Map<string, Set<string>>();
+          terlambatRows.forEach((t) => {
+            const dStr = String(t.tanggal || '').slice(0, 10);
+            if (!dStr || dStr < evalStart || dStr > evalEnd) return;
+            const st = resolveValidStudent(t.siswa_id);
+            if (!st || !matchesSelectedPeriode(st)) return;
+            const nis = String(st.nis || '').trim();
+            const studentKey = nis
+              ? `NIS_${nis}`
+              : `${String(st.nama).trim().toLowerCase()}__${String(st.kelas || '').trim().toUpperCase()}`;
+            if (!lateStudentsByDate.has(dStr)) lateStudentsByDate.set(dStr, new Set());
+            lateStudentsByDate.get(dStr)!.add(studentKey);
+          });
 
-          // 3. Izin Siswa
-          const izinInPeriode = izinRows.filter((i) => belongsToPeriode(i.siswa_id));
-          const uniqueIzinDisetujui = new Set(
-            izinInPeriode.filter((i) => i.status === 'Disetujui').map((i) => String(i.siswa_id))
-          ).size;
-          const siswaMasuk = Math.max(0, siswaCount - uniqueIzinDisetujui);
-          const izinPct = siswaCount > 0 ? (siswaMasuk / siswaCount) * 100 : 0;
+          let totalLatePctSum = 0;
+          let totalLateCountSum = 0;
+          effectiveDays.forEach((dStr) => {
+            const lateCount = lateStudentsByDate.get(dStr)?.size || 0;
+            const dailyLatePct = siswaCount > 0 ? Math.min(100, (lateCount / siswaCount) * 100) : 0;
+            totalLatePctSum += dailyLatePct;
+            totalLateCountSum += lateCount;
+          });
+          const avgLatePct = hariEfektif > 0 ? totalLatePctSum / hariEfektif : 0;
+          const sitelatPct =
+            siswaCount > 0 && hariEfektif > 0 ? Math.max(0, 100 - avgLatePct) : 0;
+          const avgLateSiswa = hariEfektif > 0 ? totalLateCountSum / hariEfektif : 0;
+          const avgTepatWaktuSiswa = Math.max(0, Math.round(siswaCount - avgLateSiswa));
 
-          // 4. Keagamaan
-          const agamaInPeriode = agamaRows.filter((a) => belongsToPeriode(a.siswa_id));
-          const agamaTotal = agamaInPeriode.length;
-          const agamaHadir = agamaInPeriode.filter((a) => !a.alasan || a.alasan === 'Hadir').length;
-          const keagamaanPct = agamaTotal > 0 ? (agamaHadir / agamaTotal) * 100 : 0;
+          // =====================================================================
+          // 3. Izin Siswa (Exact formula from izinsiswa/DashboardIzin.tsx)
+          //    100% - (Total ketidakhadiran siswa-hari ÷ Total kesempatan hadir) × 100%
+          // =====================================================================
+          const absentStudentDays = new Set<string>();
+          izinRows.forEach((i) => {
+            if (i.status !== 'Disetujui') return;
+            const st = resolveValidStudent(i.siswa_id);
+            if (!st || !matchesSelectedPeriode(st)) return;
+            const dStartStr = String(i.tanggal_mulai || '').slice(0, 10);
+            const dEndStr = String(i.tanggal_selesai || i.tanggal_mulai || '').slice(0, 10);
+            if (!dStartStr || dStartStr > evalEnd || dEndStr < evalStart) return;
 
-          // 5. UKS / Kesehatan
-          const uksInPeriode = uksRows.filter((u) => belongsToPeriode(u.siswa_id));
-          const uniqueBerobat = new Set(uksInPeriode.map((u) => String(u.siswa_id))).size;
-          const siswaSehat = Math.max(0, siswaCount - uniqueBerobat);
-          const uksPct = siswaCount > 0 ? (siswaSehat / siswaCount) * 100 : 0;
+            const clampedStart = dStartStr < evalStart ? evalStart : dStartStr;
+            const clampedEnd = dEndStr > evalEnd ? evalEnd : dEndStr;
+            if (clampedStart > clampedEnd) return;
 
-          // 6. Disiplin Siswa
-          let disiplinInScope = disiplinRows.filter((d) => belongsToPeriode(d.siswa_id));
-          if (dateRange) {
+            try {
+              const days = eachDayOfInterval({
+                start: parseISO(clampedStart),
+                end: parseISO(clampedEnd)
+              });
+              days.forEach((day) => {
+                const dayStr = format(day, 'yyyy-MM-dd');
+                if (effectiveDateSet.has(dayStr)) {
+                  absentStudentDays.add(`${i.siswa_id || i.id}__${dayStr}`);
+                }
+              });
+            } catch {
+              // ignore malformed dates
+            }
+          });
+
+          const totalKesempatanHadir = siswaCount * hariEfektif;
+          const totalKetidakhadiranSiswaHari = absentStudentDays.size;
+          const persentaseKetidakhadiranIzin =
+            totalKesempatanHadir > 0
+              ? Math.min(100, (totalKetidakhadiranSiswaHari / totalKesempatanHadir) * 100)
+              : 0;
+          const izinPct =
+            totalKesempatanHadir > 0 ? Math.max(0, 100 - persentaseKetidakhadiranIzin) : 0;
+          const avgSiswaMasuk =
+            hariEfektif > 0
+              ? Math.max(0, Math.round(siswaCount - totalKetidakhadiranSiswaHari / hariEfektif))
+              : siswaCount;
+
+          // =====================================================================
+          // 4. Keagamaan / SIM-AGAMA (Exact formula from KeagamaanDashboard.tsx)
+          //    Rata-rata partisipasi per pelaksanaan kegiatan (tanggal + kegiatan_id)
+          // =====================================================================
+          const agamaInPeriode = agamaRows.filter((a) => {
+            const st = rawSiswaMap.get(String(a.siswa_id));
+            if (st) return matchesSelectedPeriode(st);
+            return selectedPeriode === 'ALL' ? true : true;
+          });
+
+          const sessionMap = new Map<string, any[]>();
+          agamaInPeriode.forEach((a) => {
+            const tgl = String(a.tanggal || '').slice(0, 10);
+            if (!tgl) return;
+            const key = `${tgl}__${String(a.kegiatan_id || 'umum')}`;
+            if (!sessionMap.has(key)) sessionMap.set(key, []);
+            sessionMap.get(key)!.push(a);
+          });
+
+          const jumlahPelaksanaanKegiatan = sessionMap.size;
+          let totalPartisipasiSesi = 0;
+          sessionMap.forEach((rows) => {
+            const studentStatus = new Map<string, boolean>();
+            rows.forEach((r) => {
+              const sid = String(r.siswa_id || r.id);
+              const isHadir = !r.alasan || r.alasan === 'Hadir';
+              const prev = studentStatus.get(sid);
+              if (prev === undefined) {
+                studentStatus.set(sid, isHadir);
+              } else if (!isHadir) {
+                studentStatus.set(sid, false);
+              }
+            });
+
+            let explicitHadir = 0;
+            let explicitNonHadir = 0;
+            studentStatus.forEach((isHadir) => {
+              if (isHadir) explicitHadir++;
+              else explicitNonHadir++;
+            });
+
+            const sasaran = explicitHadir > 0 ? explicitHadir + explicitNonHadir : siswaCount;
+            const mengikuti =
+              explicitHadir > 0 ? explicitHadir : Math.max(0, sasaran - explicitNonHadir);
+            const sesiPct =
+              sasaran > 0 ? Math.min(100, Math.max(0, (mengikuti / sasaran) * 100)) : 0;
+            totalPartisipasiSesi += sesiPct;
+          });
+
+          const keagamaanPct =
+            jumlahPelaksanaanKegiatan > 0
+              ? totalPartisipasiSesi / jumlahPelaksanaanKegiatan
+              : 0;
+
+          // =====================================================================
+          // 5. UKS / Kesehatan (Exact formula from UksDashboard.tsx — Rumus A, B, C)
+          //    Rata-rata indikator aktif: % Ditangani, % Tindak Lanjut, % Data Lengkap
+          // =====================================================================
+          const uksInPeriode = uksRows.filter((u) => {
+            const st = resolveValidStudent(u.siswa_id);
+            return Boolean(st && matchesSelectedPeriode(st));
+          });
+          const screeningInPeriode = (screeningRows || []).filter((sc: any) => {
+            const st = resolveValidStudent(sc.siswa_id);
+            return Boolean(st && matchesSelectedPeriode(st));
+          });
+
+          const screeningsBySiswa = new Map<string, any[]>();
+          screeningInPeriode.forEach((sc: any) => {
+            const sid = String(sc.siswa_id || '');
+            if (!sid) return;
+            if (!screeningsBySiswa.has(sid)) screeningsBySiswa.set(sid, []);
+            screeningsBySiswa.get(sid)!.push(sc);
+          });
+
+          // Haid > 14 days check (matching UksDashboard.tsx)
+          const haidBySiswa = new Map<string, Date[]>();
+          agamaInPeriode.forEach((a) => {
+            if (a.alasan !== 'Haid' || !a.tanggal) return;
+            const sid = String(a.siswa_id || '');
+            if (!sid) return;
+            if (!haidBySiswa.has(sid)) haidBySiswa.set(sid, []);
+            haidBySiswa.get(sid)!.push(new Date(a.tanggal));
+          });
+
+          let haidButuhTindakLanjut = 0;
+          let haidDitindaklanjuti = 0;
+          haidBySiswa.forEach((dates, sid) => {
+            const sorted = [...dates].sort((a, b) => a.getTime() - b.getTime());
+            if (sorted.length === 0) return;
+            let curStreak = 1;
+            let maxStreak = 1;
+            for (let i = 1; i < sorted.length; i++) {
+              const diffDays = (sorted[i].getTime() - sorted[i - 1].getTime()) / (1000 * 60 * 60 * 24);
+              if (diffDays === 1) {
+                curStreak++;
+                if (curStreak > maxStreak) maxStreak = curStreak;
+              } else if (diffDays > 1) {
+                curStreak = 1;
+              }
+            }
+            if (maxStreak > 14 || sorted.length > 14) {
+              haidButuhTindakLanjut++;
+              if (screeningsBySiswa.has(sid)) haidDitindaklanjuti++;
+            }
+          });
+
+          // Rumus A: % Ditangani
+          const kasusButuhPenanganan = uksInPeriode.length;
+          const kasusDitangani = uksInPeriode.filter((p) =>
+            Boolean(String(p.penanganan || '').trim())
+          ).length;
+
+          // Rumus B: % Tindak Lanjut
+          const pulangCases = uksInPeriode.filter((p) => p.penanganan === 'Pulang');
+          const pulangDitindaklanjuti = pulangCases.filter((p) => {
+            const hasRecordedAction = Boolean(
+              p.tanggal && p.siswa_id && p.keluhan_id && p.penanganan === 'Pulang'
+            );
+            const hasCatatan = String(p.catatan || '').trim().length > 0;
+            const studentSc = screeningsBySiswa.get(String(p.siswa_id || '')) || [];
+            const hasFollowUpScreening = studentSc.some(
+              (sc: any) => String(sc.tanggal || '') >= String(p.tanggal || '')
+            );
+            return hasRecordedAction || hasCatatan || hasFollowUpScreening;
+          }).length;
+
+          const screeningFollowUpCases = screeningInPeriode.filter(
+            (sc: any) => sc.evaluasi === 'Pemantauan' || sc.evaluasi === 'Perlu Rujukan'
+          );
+          const screeningDitindaklanjuti = screeningFollowUpCases.filter(
+            (sc: any) => String(sc.petugas || '').trim().length > 0
+          ).length;
+
+          const kasusButuhTindakLanjut =
+            pulangCases.length + screeningFollowUpCases.length + haidButuhTindakLanjut;
+          const kasusDitindaklanjuti =
+            pulangDitindaklanjuti + screeningDitindaklanjuti + haidDitindaklanjuti;
+
+          // Rumus C: % Pencatatan Data Lengkap
+          const kunjunganDataLengkap = uksInPeriode.filter((p) => {
+            const hasBaseFields = Boolean(
+              p.tanggal && p.jam && p.siswa_id && p.keluhan_id && String(p.penanganan || '').trim()
+            );
+            if (!hasBaseFields) return false;
+            if (p.penanganan === 'Minum Obat') {
+              const hasObat = Array.isArray(p.obat_digunakan) && p.obat_digunakan.length > 0;
+              const hasCatatan = String(p.catatan || '').trim().length > 0;
+              return hasObat || hasCatatan;
+            }
+            return true;
+          }).length;
+
+          const screeningDataLengkap = screeningInPeriode.filter((sc: any) =>
+            Boolean(
+              sc.tanggal &&
+                sc.siswa_id &&
+                String(sc.evaluasi || '').trim() &&
+                String(sc.petugas || '').trim()
+            )
+          ).length;
+
+          const totalLayananUks = uksInPeriode.length + screeningInPeriode.length;
+          const layananDataLengkap = kunjunganDataLengkap + screeningDataLengkap;
+
+          const activeUksFormulas: number[] = [];
+          if (kasusButuhPenanganan > 0) {
+            activeUksFormulas.push((kasusDitangani / kasusButuhPenanganan) * 100);
+          }
+          if (kasusButuhTindakLanjut > 0) {
+            activeUksFormulas.push((kasusDitindaklanjuti / kasusButuhTindakLanjut) * 100);
+          }
+          if (totalLayananUks > 0) {
+            activeUksFormulas.push((layananDataLengkap / totalLayananUks) * 100);
+          }
+
+          const uksPct =
+            activeUksFormulas.length > 0
+              ? activeUksFormulas.reduce((acc, v) => acc + v, 0) / activeUksFormulas.length
+              : 0;
+
+          // =====================================================================
+          // 6. Disiplin Siswa (Exact formula from DisiplinDashboard.tsx)
+          //    Kasus selesai ÷ total kasus (atau siswa tertib ÷ total siswa jika 0 kasus)
+          // =====================================================================
+          let disiplinInScope = disiplinRows.filter((d) => {
+            const st = resolveValidStudent(d.siswa_id);
+            return Boolean(st && matchesSelectedPeriode(st));
+          });
+          if (scope !== 'all_periode' && dateRange) {
             disiplinInScope = disiplinInScope.filter((d) => {
               const tgl = String(d.tanggal || '').slice(0, 10);
               if (!tgl) return true;
@@ -532,9 +814,12 @@ export default function SraPrimeAnalysis({ onNavigate }: SraPrimeAnalysisProps) 
               name: 'Si-Telat (Kedisiplinan Waktu)',
               shortLabel: 'Si-Telat',
               percentage: sitelatPct,
-              hasData: siswaCount > 0,
-              numeratorLabel: `${tepatWaktu.toLocaleString('id-ID')} / ${siswaCount.toLocaleString('id-ID')} siswa tepat waktu`,
-              formulaNote: 'Siswa tidak terlambat ÷ total siswa',
+              hasData: siswaCount > 0 && hariEfektif > 0,
+              numeratorLabel:
+                hariEfektif > 0
+                  ? `Rata-rata ${avgTepatWaktuSiswa.toLocaleString('id-ID')} / ${siswaCount.toLocaleString('id-ID')} siswa tepat waktu (${hariEfektif} hari efektif)`
+                  : 'Hari libur / belum ada hari efektif',
+              formulaNote: '100% − rata-rata keterlambatan harian pada hari efektif',
               primePillar: 'Prefentif',
               icon: Clock,
               accentColor: 'text-emerald-700',
@@ -545,9 +830,12 @@ export default function SraPrimeAnalysis({ onNavigate }: SraPrimeAnalysisProps) 
               name: 'Izin Siswa (Kehadiran)',
               shortLabel: 'Izin Siswa',
               percentage: izinPct,
-              hasData: siswaCount > 0,
-              numeratorLabel: `${siswaMasuk.toLocaleString('id-ID')} / ${siswaCount.toLocaleString('id-ID')} siswa aktif hadir`,
-              formulaNote: 'Siswa tanpa izin absen disetujui ÷ total siswa',
+              hasData: totalKesempatanHadir > 0,
+              numeratorLabel:
+                hariEfektif > 0
+                  ? `Rata-rata ${avgSiswaMasuk.toLocaleString('id-ID')} / ${siswaCount.toLocaleString('id-ID')} siswa hadir (${totalKetidakhadiranSiswaHari.toLocaleString('id-ID')} absen dari ${hariEfektif} hari efektif)`
+                  : 'Hari libur / belum ada hari efektif',
+              formulaNote: '100% − (ketidakhadiran siswa-hari ÷ total kesempatan hadir)',
               primePillar: 'Prefentif & Empan Papan',
               icon: CalendarCheck,
               accentColor: 'text-blue-700',
@@ -558,12 +846,12 @@ export default function SraPrimeAnalysis({ onNavigate }: SraPrimeAnalysisProps) 
               name: 'Keagamaan (SIM-AGAMA)',
               shortLabel: 'Keagamaan',
               percentage: keagamaanPct,
-              hasData: agamaTotal > 0,
+              hasData: jumlahPelaksanaanKegiatan > 0,
               numeratorLabel:
-                agamaTotal > 0
-                  ? `${agamaHadir.toLocaleString('id-ID')} / ${agamaTotal.toLocaleString('id-ID')} catatan hadir ibadah`
-                  : 'Belum ada absensi ibadah tercatat',
-              formulaNote: 'Kehadiran ibadah ÷ total catatan absensi',
+                jumlahPelaksanaanKegiatan > 0
+                  ? `Rata-rata partisipasi dari ${jumlahPelaksanaanKegiatan.toLocaleString('id-ID')} pelaksanaan kegiatan`
+                  : 'Belum ada kegiatan ibadah tercatat',
+              formulaNote: 'Rata-rata persentase partisipasi per pelaksanaan kegiatan',
               primePillar: 'Religius',
               icon: BookOpen,
               accentColor: 'text-teal-700',
@@ -574,9 +862,12 @@ export default function SraPrimeAnalysis({ onNavigate }: SraPrimeAnalysisProps) 
               name: 'UKS / Kesehatan',
               shortLabel: 'UKS / Kesehatan',
               percentage: uksPct,
-              hasData: siswaCount > 0,
-              numeratorLabel: `${siswaSehat.toLocaleString('id-ID')} / ${siswaCount.toLocaleString('id-ID')} siswa sehat`,
-              formulaNote: 'Siswa tidak berobat ÷ total siswa',
+              hasData: activeUksFormulas.length > 0,
+              numeratorLabel:
+                totalLayananUks > 0
+                  ? `${kasusDitangani.toLocaleString('id-ID')} / ${kasusButuhPenanganan.toLocaleString('id-ID')} kunjungan ditangani · ${layananDataLengkap.toLocaleString('id-ID')} / ${totalLayananUks.toLocaleString('id-ID')} data lengkap`
+                  : 'Belum ada kunjungan atau screening UKS tercatat',
+              formulaNote: 'Kinerja layanan UKS: rata-rata % ditangani, tindak lanjut & kelengkapan data',
               primePillar: 'Empan Papan / Sadar Diri',
               icon: HeartPulse,
               accentColor: 'text-rose-700',
@@ -667,7 +958,10 @@ export default function SraPrimeAnalysis({ onNavigate }: SraPrimeAnalysisProps) 
       'izin_siswa',
       'agama_absensi',
       'uks_kunjungan',
+      'uks_kunjungan_obat',
+      'uks_screening',
       'transaksi_pelanggaran',
+      'kalender_belajar',
       'master_siswa'
     ];
 
@@ -687,6 +981,10 @@ export default function SraPrimeAnalysis({ onNavigate }: SraPrimeAnalysisProps) 
         // Ignore if Realtime is unavailable in current project
       }
     }
+
+    const unsubscribeMetrics = subscribeModuleMetrics(() => {
+      triggerSilentSync();
+    });
 
     const pollInterval = setInterval(() => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
@@ -712,6 +1010,7 @@ export default function SraPrimeAnalysis({ onNavigate }: SraPrimeAnalysisProps) 
 
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribeMetrics();
       clearInterval(pollInterval);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);

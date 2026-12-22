@@ -14,6 +14,7 @@ import { saveAs } from 'file-saver';
 import { format } from 'date-fns';
 import { id as idLocale } from 'date-fns/locale';
 import { addExcelHeaderAndLogos, applyColorfulTableStyle } from '../../lib/excelUtils';
+import { publishModuleMetric } from '../../lib/siapMetricsBus';
 
 interface SurveyAppProps {
   onBack?: () => void;
@@ -415,6 +416,20 @@ export default function SurveyApp({ onBack, onOpenSidebar, user }: SurveyAppProp
   const maxTotalScore = totalResponden * QUESTIONS.length * 5;
   const overallAverage = totalResponden > 0 ? totalScoreAll / (totalResponden * QUESTIONS.length) : 0;
   const persentaseKeberhasilan = maxTotalScore > 0 ? (totalScoreAll / maxTotalScore) * 100 : 0;
+
+  useEffect(() => {
+    if (isLoading) return;
+    publishModuleMetric({
+      id: 'survey',
+      periode: 'ALL',
+      percentage: persentaseKeberhasilan,
+      hasData: totalResponden > 0,
+      numeratorLabel:
+        totalResponden > 0
+          ? `${totalResponden} responden (skor ${overallAverage.toFixed(2)}/5)`
+          : 'Belum ada responden'
+    });
+  }, [isLoading, persentaseKeberhasilan, totalResponden, overallAverage]);
 
   const kategoriKeberhasilan = (() => {
     if (totalResponden === 0) return { label: 'Belum Ada Data', textClass: 'text-slate-400', barClass: 'bg-slate-300' };

@@ -8,6 +8,7 @@ import { supabase, fetchAllSiswa } from '../../lib/supabase';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, PieChart, Pie } from 'recharts';
 import { format, startOfMonth, endOfMonth } from 'date-fns';
 import { id } from 'date-fns/locale';
+import { publishModuleMetric } from '../../lib/siapMetricsBus';
 
 interface DashboardStats {
   totalSiswa: number;
@@ -544,6 +545,18 @@ const KeagamaanDashboard: React.FC = () => {
     jumlahKegiatan > 0
       ? (stats.rataRataPartisipasiPeriode ?? 0)
       : persentasePartisipasiHarian;
+
+  useEffect(() => {
+    if (loading) return;
+    publishModuleMetric({
+      id: 'keagamaan',
+      periode: selectedPeriode,
+      percentage: persentaseKeberhasilan,
+      hasData: jumlahKegiatan > 0,
+      dateStart: startDate,
+      dateEnd: endDate
+    });
+  }, [loading, selectedPeriode, persentaseKeberhasilan, jumlahKegiatan, startDate, endDate]);
   const persentaseKetidakhadiran =
     jumlahKegiatan > 0
       ? (stats.persentaseKetidakhadiranPeriode ?? Math.max(0, 100 - persentaseKeberhasilan))
