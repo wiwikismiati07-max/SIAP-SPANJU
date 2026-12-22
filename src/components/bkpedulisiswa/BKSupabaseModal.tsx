@@ -13,6 +13,7 @@ export default function BKSupabaseModal({ isOpen, onClose }: Props) {
   const [checking, setChecking] = useState(false);
   const [tableStatus, setTableStatus] = useState<Record<string, boolean>>({});
   const [allExist, setAllExist] = useState(false);
+  const [sqlTab, setSqlTab] = useState<'buku_tamu' | 'all'>('buku_tamu');
 
   const config = getStoredSupabaseConfig();
 
@@ -20,6 +21,7 @@ export default function BKSupabaseModal({ isOpen, onClose }: Props) {
     { name: 'bk_agenda_kerja', label: 'Form A: Agenda Kerja BK', desc: 'Pencatatan agenda harian bimbingan dan konseling' },
     { name: 'bk_undangan_ortu', label: 'Form B: Undangan Orang Tua', desc: 'Surat pemanggilan resmi orang tua siswa' },
     { name: 'bk_home_visit', label: 'Form C: Home Visit', desc: 'Laporan dan berita acara kunjungan rumah' },
+    { name: 'bk_buku_tamu_siap_spanju', label: 'Buku Tamu BK (SIAP SPANJU)', desc: 'Terpisah 100% dari tabel buku_tamu milik Aplikasi Sahabat Siswa' },
     { name: 'bk_transaksi_kasus', label: 'Form D: Rekam Kasus Siswa', desc: 'Pencatatan kasus dan skor pelanggaran tata tertib' },
     { name: 'bk_konseling_individual', label: 'Form E: Konseling Individual', desc: 'RPL dan rekam proses konseling per siswa' },
     { name: 'bk_konseling_kelompok', label: 'Form F: Konseling Kelompok', desc: 'Perencanaan dan dinamika konseling kelompok' },
@@ -47,8 +49,10 @@ export default function BKSupabaseModal({ isOpen, onClose }: Props) {
     }
   }, [isOpen]);
 
+  const activeSqlScript = sqlTab === 'buku_tamu' ? sabdaService.bukuTamuSqlSchema : sabdaService.sqlSchema;
+
   const handleCopy = () => {
-    navigator.clipboard.writeText(sabdaService.sqlSchema);
+    navigator.clipboard.writeText(activeSqlScript);
     setCopied(true);
     setTimeout(() => setCopied(false), 3000);
   };
@@ -123,7 +127,7 @@ export default function BKSupabaseModal({ isOpen, onClose }: Props) {
           <div>
             <div className="flex items-center justify-between mb-3">
               <h4 className="font-extrabold text-slate-800 text-sm">
-                Status 9 Tabel Layanan BK di Supabase:
+                Status 10 Tabel Layanan BK di Supabase:
               </h4>
               <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
                 allExist ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'
@@ -177,9 +181,39 @@ export default function BKSupabaseModal({ isOpen, onClose }: Props) {
 
           {/* SQL Preview Box */}
           <div>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold text-slate-600">Kode Skrip SQL Lengkap (PostgreSQL DDL):</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+              <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSqlTab('buku_tamu');
+                    setCopied(false);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition-all ${
+                    sqlTab === 'buku_tamu'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Khusus Buku Tamu SIAP SPANJU
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSqlTab('all');
+                    setCopied(false);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition-all ${
+                    sqlTab === 'all'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Semua 10 Tabel BK
+                </button>
+              </div>
               <button
+                type="button"
                 onClick={handleCopy}
                 className="flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:text-blue-800 py-1 px-2.5 rounded-lg hover:bg-blue-50 transition-colors"
               >
@@ -187,8 +221,13 @@ export default function BKSupabaseModal({ isOpen, onClose }: Props) {
                 <span>{copied ? 'Tersalin ke Clipboard!' : 'Salin Kode SQL'}</span>
               </button>
             </div>
+            {sqlTab === 'buku_tamu' && (
+              <div className="mb-2.5 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900">
+                Tabel <code className="font-mono font-bold bg-white px-1 py-0.5 rounded border border-amber-200">public.bk_buku_tamu_siap_spanju</code> dibuat khusus untuk <strong>SIAP SPANJU</strong> agar tidak bercampur dengan tabel <code className="font-mono font-bold bg-white px-1 py-0.5 rounded border border-amber-200">public.buku_tamu</code> milik Aplikasi Sahabat Siswa.
+              </div>
+            )}
             <div className="relative rounded-2xl border border-slate-800 bg-slate-900 p-4 text-emerald-400 font-mono text-[11px] overflow-x-auto max-h-56 leading-relaxed">
-              <pre>{sabdaService.sqlSchema}</pre>
+              <pre>{activeSqlScript}</pre>
             </div>
           </div>
         </div>
@@ -207,7 +246,13 @@ export default function BKSupabaseModal({ isOpen, onClose }: Props) {
             className="flex items-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm rounded-xl shadow-md shadow-blue-200 transition-all active:scale-95"
           >
             {copied ? <Check size={16} /> : <Copy size={16} />}
-            <span>{copied ? 'Berhasil Tersalin!' : 'Salin Skrip SQL Lengkap'}</span>
+            <span>
+              {copied
+                ? 'Berhasil Tersalin!'
+                : sqlTab === 'buku_tamu'
+                ? 'Salin SQL Buku Tamu SIAP SPANJU'
+                : 'Salin Skrip SQL Lengkap'}
+            </span>
           </button>
         </div>
       </div>

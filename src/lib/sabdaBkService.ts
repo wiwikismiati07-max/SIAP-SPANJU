@@ -218,6 +218,69 @@ export interface SiswaATSBK {
   created_at?: string;
 }
 
+export interface BukuTamuBK {
+  id: string;
+  sumber_aplikasi?: string;
+  hari: string;
+  tanggal: string;
+  nama_pengunjung: string;
+  instansi_asal: string;
+  alamat: string;
+  no_hp: string;
+  keperluan: string;
+  tujuan_pihak: string;
+  waktu_datang: string;
+  waktu_pulang: string;
+  tanda_tangan?: string;
+  created_at?: string;
+}
+
+export const BUKU_TAMU_SIAP_SPANJU_TABLE = 'bk_buku_tamu_siap_spanju';
+
+export const BUKU_TAMU_SIAP_SPANJU_SQL = `-- ====================================================================
+-- TABEL KHUSUS BUKU CATATAN KUNJUNGAN / TAMU - SIAP SPANJU (BK PEDULI SISWA)
+-- TERPISAH 100% DARI TABEL public.buku_tamu MILIK APLIKASI SAHABAT SISWA
+-- UPT SMP NEGERI 7 PASURUAN
+-- ====================================================================
+
+CREATE TABLE IF NOT EXISTS public.bk_buku_tamu_siap_spanju (
+    id TEXT PRIMARY KEY,
+    sumber_aplikasi TEXT NOT NULL DEFAULT 'SIAP_SPANJU',
+    hari TEXT NOT NULL,
+    tanggal DATE NOT NULL,
+    nama_pengunjung TEXT NOT NULL,
+    instansi_asal TEXT NOT NULL DEFAULT '-',
+    alamat TEXT DEFAULT '-',
+    no_hp TEXT DEFAULT '-',
+    keperluan TEXT NOT NULL,
+    tujuan_pihak TEXT NOT NULL,
+    waktu_datang TEXT NOT NULL,
+    waktu_pulang TEXT DEFAULT '',
+    tanda_tangan TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Aktifkan Row Level Security (RLS)
+ALTER TABLE public.bk_buku_tamu_siap_spanju ENABLE ROW LEVEL SECURITY;
+
+-- Policy akses penuh untuk aplikasi SIAP SPANJU (anon & authenticated)
+DROP POLICY IF EXISTS "Public Full Access bk_buku_tamu_siap_spanju" ON public.bk_buku_tamu_siap_spanju;
+CREATE POLICY "Public Full Access bk_buku_tamu_siap_spanju"
+    ON public.bk_buku_tamu_siap_spanju
+    FOR ALL
+    USING (true)
+    WITH CHECK (true);
+
+-- Hak akses tabel
+GRANT ALL ON TABLE public.bk_buku_tamu_siap_spanju TO anon, authenticated, service_role;
+
+-- Indeks pencarian cepat berdasarkan tanggal kunjungan
+CREATE INDEX IF NOT EXISTS idx_bk_buku_tamu_siap_spanju_tanggal
+    ON public.bk_buku_tamu_siap_spanju(tanggal DESC, created_at DESC);
+
+-- Refresh cache schema PostgREST agar tabel langsung terbaca oleh aplikasi
+NOTIFY pgrst, 'reload schema';`;
+
 
 // Initial sample data for demonstration & immediate functionality
 const INITIAL_AGENDA: AgendaKerjaBK[] = [
@@ -607,6 +670,24 @@ CREATE TABLE IF NOT EXISTS public.bk_siswa_ats (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- 10. TABEL BUKU CATATAN KUNJUNGAN / TAMU BK (KHUSUS SIAP SPANJU - TERPISAH DARI buku_tamu SAHABAT SISWA)
+CREATE TABLE IF NOT EXISTS public.bk_buku_tamu_siap_spanju (
+    id TEXT PRIMARY KEY,
+    sumber_aplikasi TEXT NOT NULL DEFAULT 'SIAP_SPANJU',
+    hari TEXT NOT NULL,
+    tanggal DATE NOT NULL,
+    nama_pengunjung TEXT NOT NULL,
+    instansi_asal TEXT NOT NULL DEFAULT '-',
+    alamat TEXT DEFAULT '-',
+    no_hp TEXT DEFAULT '-',
+    keperluan TEXT NOT NULL,
+    tujuan_pihak TEXT NOT NULL,
+    waktu_datang TEXT NOT NULL,
+    waktu_pulang TEXT DEFAULT '',
+    tanda_tangan TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- RLS & HAK AKSES
 ALTER TABLE public.bk_agenda_kerja ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bk_undangan_ortu ENABLE ROW LEVEL SECURITY;
@@ -617,6 +698,7 @@ ALTER TABLE public.bk_konseling_kelompok ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bk_surat_pernyataan ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bk_konferensi_kasus ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bk_siswa_ats ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bk_buku_tamu_siap_spanju ENABLE ROW LEVEL SECURITY;
 
 DO $$ 
 BEGIN
@@ -646,6 +728,9 @@ BEGIN
 
     DROP POLICY IF EXISTS "Public Full Access bk_siswa_ats" ON public.bk_siswa_ats;
     CREATE POLICY "Public Full Access bk_siswa_ats" ON public.bk_siswa_ats FOR ALL USING (true) WITH CHECK (true);
+
+    DROP POLICY IF EXISTS "Public Full Access bk_buku_tamu_siap_spanju" ON public.bk_buku_tamu_siap_spanju;
+    CREATE POLICY "Public Full Access bk_buku_tamu_siap_spanju" ON public.bk_buku_tamu_siap_spanju FOR ALL USING (true) WITH CHECK (true);
 END $$;
 
 GRANT ALL ON TABLE public.bk_agenda_kerja TO anon, authenticated, service_role;
@@ -657,6 +742,11 @@ GRANT ALL ON TABLE public.bk_konseling_kelompok TO anon, authenticated, service_
 GRANT ALL ON TABLE public.bk_surat_pernyataan TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.bk_konferensi_kasus TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.bk_siswa_ats TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.bk_buku_tamu_siap_spanju TO anon, authenticated, service_role;
+
+CREATE INDEX IF NOT EXISTS idx_bk_buku_tamu_siap_spanju_tanggal ON public.bk_buku_tamu_siap_spanju(tanggal DESC, created_at DESC);
+
+NOTIFY pgrst, 'reload schema';
 `;
 
 // Helper to check Supabase table status
@@ -674,7 +764,8 @@ export const checkSabdaTablesStatus = async (): Promise<{
     'bk_konseling_kelompok',
     'bk_surat_pernyataan',
     'bk_konferensi_kasus',
-    'bk_siswa_ats'
+    'bk_siswa_ats',
+    BUKU_TAMU_SIAP_SPANJU_TABLE
   ];
 
   const results: Record<string, boolean> = {};
@@ -688,10 +779,17 @@ export const checkSabdaTablesStatus = async (): Promise<{
     tableNames.map(async (table) => {
       try {
         const { error } = await supabase.from(table).select('id').limit(1);
-        if (!error || error.code !== '42P01') {
+        if (!error) {
           results[table] = true;
         } else {
-          results[table] = false;
+          const msg = (error.message || '').toLowerCase();
+          const missingTable =
+            error.code === '42P01' ||
+            error.code === 'PGRST205' ||
+            msg.includes('could not find the table') ||
+            msg.includes('does not exist') ||
+            msg.includes('schema cache');
+          results[table] = !missingTable;
         }
       } catch {
         results[table] = false;
@@ -1050,9 +1148,20 @@ export const getSabdaData = async <T>(tableName: string, storageKey: string, ini
       return !initialItem || isRecordDifferent(item, initialItem);
     });
     writeCloudSnapshot(tableName, snapshotRecords, Array.from(allDeletedSet)).catch(() => {});
+  }
 
-    if (sqlData !== null && unsyncedLocalRecords.length > 0) {
-      Promise.all(unsyncedLocalRecords.map(rec => upsertSqlRecord(tableName, rec as any))).catch(() => {});
+  // Automatically backfill records into PostgreSQL Table Editor once the SQL table exists
+  if (sqlData !== null && supabase) {
+    const sqlIdSet = new Set(sqlData.map((r: any) => String(r?.id || '')));
+    const missingInSql = merged.filter(item => {
+      const id = String((item as any)?.id || '');
+      if (!id || sqlIdSet.has(id)) return false;
+      const initialItem = initialMap.get(id);
+      return !initialItem || isRecordDifferent(item, initialItem);
+    });
+    const toUpsert = [...missingInSql, ...unsyncedLocalRecords.filter(r => !missingInSql.some(m => String((m as any)?.id) === String((r as any)?.id)))];
+    if (toUpsert.length > 0) {
+      Promise.all(toUpsert.map(rec => upsertSqlRecord(tableName, rec as any))).catch(() => {});
     }
   }
 
@@ -1225,9 +1334,94 @@ export const sabdaService = {
   saveATS: (record: SiswaATSBK) => saveSabdaRecord<SiswaATSBK>('bk_siswa_ats', 'sabda_bk_ats', record),
   deleteATS: (id: string) => deleteSabdaRecord<SiswaATSBK>('bk_siswa_ats', 'sabda_bk_ats', id),
 
+  // Buku Catatan Kunjungan / Tamu BK (Khusus SIAP SPANJU - terpisah dari public.buku_tamu Sahabat Siswa)
+  getBukuTamu: async (): Promise<BukuTamuBK[]> => {
+    const records = await getSabdaData<BukuTamuBK>(
+      BUKU_TAMU_SIAP_SPANJU_TABLE,
+      'sabda_bk_buku_tamu_siap_spanju',
+      []
+    );
+    return records.filter((r) => !r.sumber_aplikasi || r.sumber_aplikasi === 'SIAP_SPANJU');
+  },
+  saveBukuTamu: (record: BukuTamuBK) =>
+    saveSabdaRecord<BukuTamuBK>(BUKU_TAMU_SIAP_SPANJU_TABLE, 'sabda_bk_buku_tamu_siap_spanju', {
+      ...record,
+      sumber_aplikasi: 'SIAP_SPANJU'
+    }),
+  deleteBukuTamu: (id: string) =>
+    deleteSabdaRecord<BukuTamuBK>(BUKU_TAMU_SIAP_SPANJU_TABLE, 'sabda_bk_buku_tamu_siap_spanju', id),
+
+  checkBukuTamuTableExists: async (): Promise<boolean> => {
+    if (!supabase) return false;
+    try {
+      const { error } = await supabase.from(BUKU_TAMU_SIAP_SPANJU_TABLE).select('id').limit(1);
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  verifyAndSyncBukuTamuTable: async (): Promise<{
+    exists: boolean;
+    syncedCount: number;
+    errorMessage?: string;
+  }> => {
+    if (!supabase) {
+      return { exists: false, syncedCount: 0, errorMessage: 'Koneksi Supabase belum terkonfigurasi.' };
+    }
+
+    const { error } = await supabase.from(BUKU_TAMU_SIAP_SPANJU_TABLE).select('id').limit(1);
+    if (error) {
+      return {
+        exists: false,
+        syncedCount: 0,
+        errorMessage: `Tabel ${BUKU_TAMU_SIAP_SPANJU_TABLE} belum terdeteksi di Supabase. Jalankan skrip SQL di SQL Editor terlebih dahulu lalu klik tombol ini lagi.`
+      };
+    }
+
+    // Sinkronkan seluruh data Buku Tamu SIAP SPANJU yang sudah tersimpan (Cloud Storage & lokal) ke tabel PostgreSQL
+    const [currentList, legacySnapshot] = await Promise.all([
+      getSabdaData<BukuTamuBK>(BUKU_TAMU_SIAP_SPANJU_TABLE, 'sabda_bk_buku_tamu_siap_spanju', []),
+      readCloudSnapshot<BukuTamuBK>('bk_buku_tamu')
+    ]);
+
+    const mergedMap = new Map<string, BukuTamuBK>();
+    (legacySnapshot?.records || []).forEach((item) => {
+      if (item?.id) mergedMap.set(String(item.id), { ...item, sumber_aplikasi: 'SIAP_SPANJU' });
+    });
+    currentList.forEach((item) => {
+      if (item?.id) mergedMap.set(String(item.id), { ...item, sumber_aplikasi: 'SIAP_SPANJU' });
+    });
+
+    const allToSync = sortRecordsDesc(Array.from(mergedMap.values()));
+    let syncedCount = 0;
+
+    for (const rec of allToSync) {
+      const ok = await upsertSqlRecord(BUKU_TAMU_SIAP_SPANJU_TABLE, {
+        ...rec,
+        sumber_aplikasi: 'SIAP_SPANJU'
+      });
+      if (ok) syncedCount++;
+    }
+
+    if (allToSync.length > 0) {
+      safeSetLocalStorage('sabda_bk_buku_tamu_siap_spanju', allToSync);
+      await writeCloudSnapshot(
+        BUKU_TAMU_SIAP_SPANJU_TABLE,
+        allToSync,
+        readLocalDeletedIds('sabda_bk_buku_tamu_siap_spanju')
+      );
+      emitSabdaUpdated(BUKU_TAMU_SIAP_SPANJU_TABLE);
+    }
+
+    return { exists: true, syncedCount };
+  },
+
   // Check Table Status
   checkTables: checkSabdaTablesStatus,
   sqlSchema: SABDA_BK_SQL_SCHEMA,
+  bukuTamuTableName: BUKU_TAMU_SIAP_SPANJU_TABLE,
+  bukuTamuSqlSchema: BUKU_TAMU_SIAP_SPANJU_SQL,
 };
 
 

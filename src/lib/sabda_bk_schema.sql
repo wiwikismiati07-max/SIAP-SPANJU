@@ -3,7 +3,7 @@
 -- UPT SMP NEGERI 7 PASURUAN
 -- ====================================================================
 -- Jalankan skrip ini di SQL Editor dashboard Supabase Anda.
--- Skrip ini akan membuat seluruh 9 tabel formulir layanan BK (Form A s/d Form I),
+-- Skrip ini akan membuat seluruh 10 tabel formulir layanan BK (Form A s/d Form I + Buku Tamu BK SIAP SPANJU),
 -- mengaktifkan Row Level Security (RLS), dan menambahkan indeks pencarian cepat.
 -- ====================================================================
 
@@ -204,6 +204,24 @@ CREATE TABLE IF NOT EXISTS public.bk_siswa_ats (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- 10. TABEL BUKU CATATAN KUNJUNGAN / TAMU BK (KHUSUS SIAP SPANJU - TERPISAH DARI public.buku_tamu SAHABAT SISWA)
+CREATE TABLE IF NOT EXISTS public.bk_buku_tamu_siap_spanju (
+    id TEXT PRIMARY KEY,
+    sumber_aplikasi TEXT NOT NULL DEFAULT 'SIAP_SPANJU',
+    hari TEXT NOT NULL,
+    tanggal DATE NOT NULL,
+    nama_pengunjung TEXT NOT NULL,
+    instansi_asal TEXT NOT NULL DEFAULT '-',
+    alamat TEXT DEFAULT '-',
+    no_hp TEXT DEFAULT '-',
+    keperluan TEXT NOT NULL,
+    tujuan_pihak TEXT NOT NULL,
+    waktu_datang TEXT NOT NULL,
+    waktu_pulang TEXT DEFAULT '',
+    tanda_tangan TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- ====================================================================
 -- ROW LEVEL SECURITY (RLS) & HAK AKSES PUBLIK / ANON
 -- ====================================================================
@@ -217,6 +235,7 @@ ALTER TABLE public.bk_konseling_kelompok ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bk_surat_pernyataan ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bk_konferensi_kasus ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bk_siswa_ats ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bk_buku_tamu_siap_spanju ENABLE ROW LEVEL SECURITY;
 
 -- Kebijakan Akses Penuh (SELECT, INSERT, UPDATE, DELETE) untuk peran anon dan authenticated
 DO $$ 
@@ -247,6 +266,9 @@ BEGIN
 
     DROP POLICY IF EXISTS "Public Full Access bk_siswa_ats" ON public.bk_siswa_ats;
     CREATE POLICY "Public Full Access bk_siswa_ats" ON public.bk_siswa_ats FOR ALL USING (true) WITH CHECK (true);
+
+    DROP POLICY IF EXISTS "Public Full Access bk_buku_tamu_siap_spanju" ON public.bk_buku_tamu_siap_spanju;
+    CREATE POLICY "Public Full Access bk_buku_tamu_siap_spanju" ON public.bk_buku_tamu_siap_spanju FOR ALL USING (true) WITH CHECK (true);
 END $$;
 
 -- Memberikan hak akses tabel ke peran anon dan authenticated
@@ -259,6 +281,7 @@ GRANT ALL ON TABLE public.bk_konseling_kelompok TO anon, authenticated, service_
 GRANT ALL ON TABLE public.bk_surat_pernyataan TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.bk_konferensi_kasus TO anon, authenticated, service_role;
 GRANT ALL ON TABLE public.bk_siswa_ats TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.bk_buku_tamu_siap_spanju TO anon, authenticated, service_role;
 
 -- Indeks pencarian
 CREATE INDEX IF NOT EXISTS idx_bk_agenda_tanggal ON public.bk_agenda_kerja(tanggal DESC);
@@ -267,3 +290,6 @@ CREATE INDEX IF NOT EXISTS idx_bk_transaksi_tanggal ON public.bk_transaksi_kasus
 CREATE INDEX IF NOT EXISTS idx_bk_pernyataan_tanggal ON public.bk_surat_pernyataan(tanggal DESC);
 CREATE INDEX IF NOT EXISTS idx_bk_konferensi_tanggal ON public.bk_konferensi_kasus(tanggal DESC);
 CREATE INDEX IF NOT EXISTS idx_bk_ats_tanggal ON public.bk_siswa_ats(tanggal_identifikasi DESC);
+CREATE INDEX IF NOT EXISTS idx_bk_buku_tamu_siap_spanju_tanggal ON public.bk_buku_tamu_siap_spanju(tanggal DESC, created_at DESC);
+
+NOTIFY pgrst, 'reload schema';

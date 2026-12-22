@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../../lib/supabase';
+import { supabase, fetchAllSiswa, normalizeKelasKey } from '../../lib/supabase';
 import { Siswa } from '../../types/izinsiswa';
 import { MasterKasus, TransaksiKasus, TindakLanjutKasus } from '../../types/bkpedulisiswa';
 import { Save, Search, User, AlertCircle, Clock, Calendar, BookOpen, ShieldAlert, CheckCircle2, Trash2, Edit2, X, ClipboardList, Plus, Paperclip, FileText as FileIcon, Upload, Download, RotateCw, Printer } from 'lucide-react';
@@ -19,9 +19,9 @@ export default function BKTransaksiKasus({ user }: { user?: any }) {
     startDate: '',
     endDate: ''
   });
-  const [searchTerm, setSearchTerm] = useState('');
   const [selectedSiswa, setSelectedSiswa] = useState<Siswa | null>(null);
-  const [selectedPeriode, setSelectedPeriode] = useState('ALL');
+  const [namaSiswaLengkap, setNamaSiswaLengkap] = useState('');
+  const [nisnSiswa, setNisnSiswa] = useState('');
 
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -95,34 +95,29 @@ export default function BKTransaksiKasus({ user }: { user?: any }) {
     fetchTransaksi();
   }, [historyFilter]);
 
-  const fetchAllMasterSiswa = async () => {
-    if (!supabase) return [];
-    let allData: Siswa[] = [];
-    let page = 0;
-    const pageSize = 1000;
-    let keepGoing = true;
-
-    while (keepGoing) {
-      const start = page * pageSize;
-      const end = (page + 1) * pageSize - 1;
-      const { data, error } = await supabase
-        .from('master_siswa')
-        .select('*')
-        .range(start, end)
-        .order('nama', { ascending: true });
-
-      if (error || !data || data.length === 0) {
-        keepGoing = false;
-      } else {
-        allData = [...allData, ...data];
-        if (data.length < pageSize) {
-          keepGoing = false;
-        } else {
-          page++;
-        }
+  const fetchAllMasterSiswa = async (): Promise<Siswa[]> => {
+    try {
+      const data = await fetchAllSiswa();
+      if (data && data.length > 0) {
+        try {
+          localStorage.setItem('sitelat_siswa', JSON.stringify(data));
+          localStorage.setItem('master_siswa', JSON.stringify(data));
+        } catch (_) {}
+        return data as Siswa[];
       }
+    } catch (err) {
+      console.error('Error fetchAllSiswa:', err);
     }
-    return allData;
+
+    try {
+      const local = localStorage.getItem('sitelat_siswa') || localStorage.getItem('master_siswa');
+      if (local) {
+        const parsed = JSON.parse(local);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (_) {}
+
+    return [];
   };
 
   const fetchInitialData = async () => {
@@ -344,7 +339,8 @@ export default function BKTransaksiKasus({ user }: { user?: any }) {
         setTindakLanjuts([]);
         setEditingId(null);
         setSelectedSiswa(null);
-        setSearchTerm('');
+        setNamaSiswaLengkap('');
+        setNisnSiswa('');
         fetchTransaksi();
         window.scrollTo({ top: 0, behavior: 'smooth' });
         
@@ -571,48 +567,47 @@ export default function BKTransaksiKasus({ user }: { user?: any }) {
     setShowOtherKasus(isOtherKasus);
     setTindakLanjuts(t.tindak_lanjuts || []);
     setSelectedSiswa(t.siswa || null);
-    setSearchTerm(t.siswa?.nama || '');
+    setNamaSiswaLengkap(t.siswa?.nama || '');
+    setNisnSiswa((t.siswa as any)?.nisn || (t.siswa as any)?.nis || '');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const norm = (str?: string) => (str || '').toString().trim().toLowerCase();
+  const handleSelectKelas = (newKelas: string) => {
+    setFormData(prev => ({
+      ...prev,
+      kelas: newKelas,
+      siswa_id: ''
+    }));
+    setSelectedSiswa(null);
+    setNamaSiswaLengkap('');
+    setNisnSiswa('');
+  };
 
-  const availablePeriodes = Array.from(
-    new Set(['2026', ...siswa.map(s => s.periode).filter(p => Boolean(p) && p !== '2025')])
-  ).sort((a, b) => String(b).localeCompare(String(a)));
-
-  const filteredSiswa = siswa.filter(s => {
-    const searchLower = searchTerm.trim().toLowerCase();
-    
-    const sP = norm(s.periode);
-    const selP = norm(selectedPeriode);
-    const matchPeriode = selP === 'all' || !s.periode || sP.includes(selP) || selP.includes(sP);
-
-    const sK = norm(s.kelas);
-    const formK = norm(formData.kelas);
-    const matchKelas = !formK || sK === formK;
-
-    if (searchLower) {
-      return (
-        norm(s.nama).includes(searchLower) ||
-        norm(s.kelas).includes(searchLower) ||
-        norm(s.nis).includes(searchLower)
-      );
+  const handleSelectSiswa = (siswaId: string) => {
+    const s = siswa.find(item => item.id === siswaId || item.nama === siswaId);
+    if (s) {
+      setSelectedSiswa(s);
+      setFormData(prev => ({
+        ...prev,
+        siswa_id: s.id,
+        kelas: normalizeKelasKey(s.kelas) || prev.kelas
+      }));
+      setNamaSiswaLengkap(s.nama || '');
+      setNisnSiswa((s as any).nisn || s.nis || '');
+    } else {
+      setSelectedSiswa(null);
+      setFormData(prev => ({ ...prev, siswa_id: '' }));
+      setNamaSiswaLengkap('');
+      setNisnSiswa('');
     }
+  };
 
-    return matchPeriode && matchKelas;
-  }).sort((a, b) => {
-    const searchLower = searchTerm.trim().toLowerCase();
-    if (searchLower) {
-      const formK = norm(formData.kelas);
-      const selP = norm(selectedPeriode);
-      const aInScope = (!formK || norm(a.kelas) === formK) && (selP === 'all' || !a.periode || norm(a.periode).includes(selP));
-      const bInScope = (!formK || norm(b.kelas) === formK) && (selP === 'all' || !b.periode || norm(b.periode).includes(selP));
-      if (aInScope && !bInScope) return -1;
-      if (!aInScope && bInScope) return 1;
-    }
-    return norm(a.nama).localeCompare(norm(b.nama));
-  });
+  const filteredSiswa = siswa
+    .filter(s => {
+      if (!formData.kelas) return false;
+      return normalizeKelasKey(s.kelas) === normalizeKelasKey(formData.kelas);
+    })
+    .sort((a, b) => (a.nama || '').localeCompare(b.nama || ''));
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -646,101 +641,103 @@ export default function BKTransaksiKasus({ user }: { user?: any }) {
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
-        <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 space-y-4">
-          <h3 className="text-sm font-bold text-slate-400 uppercase tracking-widest flex items-center gap-2">
-            <User size={16} /> Data Siswa
-          </h3>
-          
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Pilih Periode</label>
-              <select 
-                className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-pink-500 outline-none transition-all font-bold text-slate-800"
-                value={selectedPeriode}
-                onChange={e => {
-                  setSelectedPeriode(e.target.value);
-                  setFormData({...formData, siswa_id: ''});
-                  setSelectedSiswa(null);
-                  setSearchTerm('');
-                }}
-              >
-                <option value="ALL">Semua Periode</option>
-                {availablePeriodes.map(p => <option key={p} value={p}>Periode {p}</option>)}
-              </select>
+        {/* Identitas Siswa Yang Dibahas - Kelas first then Siswa filtered */}
+        <div className="p-5 sm:p-6 rounded-3xl bg-slate-50 border border-slate-200/80 shadow-xs space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-black uppercase text-slate-700 tracking-wider">
+              IDENTITAS SISWA YANG DIBAHAS
             </div>
+            <button
+              type="button"
+              onClick={() => fetchInitialData()}
+              disabled={isRefreshingSiswa}
+              title="Refresh Data Siswa dari Database"
+              className="text-[11px] font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 disabled:opacity-50"
+            >
+              <RotateCw size={12} className={isRefreshingSiswa ? 'animate-spin' : ''} />
+              {isRefreshingSiswa ? 'Memuat...' : 'Refresh Siswa'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Pilih Kelas</label>
-              <select 
-                className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-pink-500 outline-none transition-all"
+              <label className="block text-[11px] font-black uppercase text-slate-600 mb-1.5">
+                1. PILIH KELAS *
+              </label>
+              <select
                 value={formData.kelas}
-                onChange={e => {
-                  setFormData({...formData, kelas: e.target.value, siswa_id: ''});
-                  setSelectedSiswa(null);
-                  setSearchTerm('');
-                }}
+                onChange={(e) => handleSelectKelas(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                required
               >
-                <option value="">Semua Kelas</option>
-                {KELAS_OPTIONS.map(k => <option key={k} value={k}>{k}</option>)}
+                <option value="">-- Pilih Kelas --</option>
+                {KELAS_OPTIONS.map(c => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
               </select>
             </div>
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-bold text-slate-500 uppercase">Pilih Siswa</label>
-                <button
-                  type="button"
-                  onClick={() => fetchInitialData()}
-                  disabled={isRefreshingSiswa}
-                  title="Refresh Data Siswa dari Database"
-                  className="text-[11px] font-medium text-pink-600 hover:text-pink-700 flex items-center gap-1 disabled:opacity-50"
-                >
-                  <RotateCw size={12} className={isRefreshingSiswa ? 'animate-spin' : ''} />
-                  {isRefreshingSiswa ? 'Memuat...' : 'Refresh Siswa'}
-                </button>
+
+            <div className="sm:col-span-2">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-[11px] font-black uppercase text-slate-600">
+                  2. PILIH SISWA DARI KELAS *
+                </label>
+                {formData.kelas && (
+                  <span className="text-[10px] font-black text-blue-700 bg-blue-100/80 px-2.5 py-0.5 rounded-full border border-blue-200">
+                    {filteredSiswa.length} Siswa di Kelas {formData.kelas}
+                  </span>
+                )}
               </div>
-              <select 
-                className="w-full px-4 py-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-pink-500 outline-none transition-all"
+              <select
+                onChange={(e) => handleSelectSiswa(e.target.value)}
                 value={formData.siswa_id}
-                onChange={e => {
-                  const s = siswa.find(item => item.id === e.target.value);
-                  if (s) {
-                    setSelectedSiswa(s);
-                    setFormData({...formData, siswa_id: s.id, kelas: s.kelas});
-                    setSearchTerm(s.nama);
-                  } else {
-                    setSelectedSiswa(null);
-                    setFormData({...formData, siswa_id: ''});
-                    setSearchTerm('');
-                  }
-                }}
+                disabled={!formData.kelas}
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-semibold text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none disabled:opacity-50"
+                required
               >
-                <option value="">{formData.kelas ? `Pilih Siswa Kelas ${formData.kelas}...` : 'Pilih Siswa (Pilih Kelas Dulu)...'}</option>
-                {filteredSiswa.map(s => (
-                  <option key={s.id} value={s.id}>{s.nama}</option>
+                <option value="">
+                  {!formData.kelas
+                    ? '-- Pilih Kelas Terlebih Dahulu --'
+                    : filteredSiswa.length === 0
+                      ? '-- Tidak Ada Siswa di Kelas Ini --'
+                      : `-- Pilih Siswa (${filteredSiswa.length} Siswa) --`}
+                </option>
+                {filteredSiswa.map((s, idx) => (
+                  <option key={s.id || s.nama} value={s.id}>
+                    {idx + 1}. {s.nama} {(s as any).nisn ? `(NISN: ${(s as any).nisn})` : ''}
+                  </option>
                 ))}
               </select>
             </div>
           </div>
 
-          {selectedSiswa && (
-            <div className="p-4 bg-pink-50 rounded-2xl border border-pink-100 flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold text-pink-600 uppercase">Siswa Terpilih</p>
-                <p className="font-bold text-slate-800">{selectedSiswa.nama}</p>
-                <p className="text-xs text-slate-500">Kelas {selectedSiswa.kelas}</p>
-              </div>
-              <button 
-                type="button"
-                onClick={() => {
-                  setSelectedSiswa(null);
-                  setSearchTerm('');
-                  setFormData({...formData, siswa_id: ''});
-                }}
-                className="text-pink-600 hover:text-pink-800 text-xs font-bold"
-              >
-                Reset
-              </button>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-black uppercase text-slate-600 mb-1.5">
+                NAMA SISWA LENGKAP *
+              </label>
+              <input
+                type="text"
+                value={namaSiswaLengkap}
+                onChange={(e) => setNamaSiswaLengkap(e.target.value)}
+                placeholder="Nama lengkap siswa"
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none"
+                required
+              />
             </div>
-          )}
+            <div>
+              <label className="block text-[11px] font-black uppercase text-slate-600 mb-1.5">
+                NISN
+              </label>
+              <input
+                type="text"
+                value={nisnSiswa}
+                onChange={(e) => setNisnSiswa(e.target.value)}
+                placeholder="0091234567"
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-semibold text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none"
+              />
+            </div>
+          </div>
         </div>
 
         <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 space-y-4">
@@ -1031,7 +1028,8 @@ export default function BKTransaksiKasus({ user }: { user?: any }) {
               setEditingId(null);
               setFormData(initialFormData);
               setSelectedSiswa(null);
-              setSearchTerm('');
+              setNamaSiswaLengkap('');
+              setNisnSiswa('');
             }}
             className="w-full py-3 text-slate-500 font-bold flex items-center justify-center gap-2"
           >

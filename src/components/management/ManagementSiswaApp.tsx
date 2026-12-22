@@ -1562,6 +1562,24 @@ CREATE TABLE IF NOT EXISTS public.bk_transaksi_kasus (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Buku Catatan Kunjungan / Tamu Khusus SIAP SPANJU (Terpisah dari public.buku_tamu Sahabat Siswa)
+CREATE TABLE IF NOT EXISTS public.bk_buku_tamu_siap_spanju (
+    id TEXT PRIMARY KEY,
+    sumber_aplikasi TEXT NOT NULL DEFAULT 'SIAP_SPANJU',
+    hari TEXT NOT NULL,
+    tanggal DATE NOT NULL,
+    nama_pengunjung TEXT NOT NULL,
+    instansi_asal TEXT NOT NULL DEFAULT '-',
+    alamat TEXT DEFAULT '-',
+    no_hp TEXT DEFAULT '-',
+    keperluan TEXT NOT NULL,
+    tujuan_pihak TEXT NOT NULL,
+    waktu_datang TEXT NOT NULL,
+    waktu_pulang TEXT DEFAULT '',
+    tanda_tangan TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- 8. UKS & KESEHATAN
 CREATE TABLE IF NOT EXISTS public.uks_keluhan (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1816,6 +1834,24 @@ CREATE TABLE IF NOT EXISTS public.bk_transaksi_kasus (
     keterangan TEXT,
     status TEXT DEFAULT 'Diproses',
     created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Buku Catatan Kunjungan / Tamu Khusus SIAP SPANJU (Terpisah dari public.buku_tamu Sahabat Siswa)
+CREATE TABLE IF NOT EXISTS public.bk_buku_tamu_siap_spanju (
+    id TEXT PRIMARY KEY,
+    sumber_aplikasi TEXT NOT NULL DEFAULT 'SIAP_SPANJU',
+    hari TEXT NOT NULL,
+    tanggal DATE NOT NULL,
+    nama_pengunjung TEXT NOT NULL,
+    instansi_asal TEXT NOT NULL DEFAULT '-',
+    alamat TEXT DEFAULT '-',
+    no_hp TEXT DEFAULT '-',
+    keperluan TEXT NOT NULL,
+    tujuan_pihak TEXT NOT NULL,
+    waktu_datang TEXT NOT NULL,
+    waktu_pulang TEXT DEFAULT '',
+    tanda_tangan TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- 8. UKS & KESEHATAN

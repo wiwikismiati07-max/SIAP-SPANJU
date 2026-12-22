@@ -20,11 +20,13 @@ import {
   FolderOpen,
   Briefcase,
   UserX,
-  GraduationCap
+  GraduationCap,
+  BookOpen
 } from 'lucide-react';
 import BKAgendaKerja from './BKAgendaKerja';
 import BKUndanganOrtu from './BKUndanganOrtu';
 import BKHomeVisit from './BKHomeVisit';
+import BKBukuTamu from './BKBukuTamu';
 import BKTransaksiKasus from './BKTransaksiKasus';
 import BKKonselingIndividual from './BKKonselingIndividual';
 import BKKonselingKelompok from './BKKonselingKelompok';
@@ -41,6 +43,7 @@ type TabKey =
   | 'form_a' 
   | 'form_b' 
   | 'form_c' 
+  | 'buku_tamu'
   | 'form_d' 
   | 'form_e' 
   | 'form_f' 
@@ -54,7 +57,7 @@ interface MenuItem {
   id: TabKey;
   label: string;
   badge?: string;
-  countKey?: 'agenda' | 'undangan' | 'homeVisit' | 'kasus' | 'konselingInd' | 'konselingKel' | 'pernyataan' | 'konferensi' | 'ats' | 'siswa';
+  countKey?: 'agenda' | 'undangan' | 'homeVisit' | 'bukuTamu' | 'kasus' | 'konselingInd' | 'konselingKel' | 'pernyataan' | 'konferensi' | 'ats' | 'siswa';
   icon: React.ComponentType<{ size?: number; className?: string }>;
   section: 'LAYANAN UTAMA' | 'BIMBINGAN & KONSELING' | 'ADMINISTRASI TAMBAHAN' | 'DATA MASTER';
   adminOnly?: boolean;
@@ -69,6 +72,7 @@ export default function BKPeduliSiswaApp({ onBack, onOpenSidebar, user }: { onBa
     agenda: number;
     undangan: number;
     homeVisit: number;
+    bukuTamu: number;
     kasus: number;
     konselingInd: number;
     konselingKel: number;
@@ -80,6 +84,7 @@ export default function BKPeduliSiswaApp({ onBack, onOpenSidebar, user }: { onBa
     agenda: 3,
     undangan: 2,
     homeVisit: 1,
+    bukuTamu: 0,
     kasus: 0,
     konselingInd: 1,
     konselingKel: 1,
@@ -97,10 +102,11 @@ export default function BKPeduliSiswaApp({ onBack, onOpenSidebar, user }: { onBa
   useEffect(() => {
     async function fetchCounts() {
       try {
-        const [agendas, undangans, visits, ind, kel, pernyataans, konfs, atss] = await Promise.all([
+        const [agendas, undangans, visits, bukuTamus, ind, kel, pernyataans, konfs, atss] = await Promise.all([
           sabdaService.getAgenda().catch(() => []),
           sabdaService.getUndangan().catch(() => []),
           sabdaService.getHomeVisit().catch(() => []),
+          sabdaService.getBukuTamu().catch(() => []),
           sabdaService.getKonselingIndividual().catch(() => []),
           sabdaService.getKonselingKelompok().catch(() => []),
           sabdaService.getPernyataan().catch(() => []),
@@ -137,6 +143,7 @@ export default function BKPeduliSiswaApp({ onBack, onOpenSidebar, user }: { onBa
           agenda: agendas.length,
           undangan: undangans.length,
           homeVisit: visits.length,
+          bukuTamu: bukuTamus.length,
           kasus: kasusCount,
           konselingInd: ind.length,
           konselingKel: kel.length,
@@ -184,6 +191,14 @@ export default function BKPeduliSiswaApp({ onBack, onOpenSidebar, user }: { onBa
       badge: 'FORM C',
       countKey: 'homeVisit',
       icon: Home,
+      section: 'LAYANAN UTAMA'
+    },
+    {
+      id: 'buku_tamu',
+      label: 'Buku Catatan Kunjungan / Tamu',
+      badge: 'TAMU',
+      countKey: 'bukuTamu',
+      icon: BookOpen,
       section: 'LAYANAN UTAMA'
     },
     // BIMBINGAN & KONSELING
@@ -506,6 +521,7 @@ export default function BKPeduliSiswaApp({ onBack, onOpenSidebar, user }: { onBa
             {activeTab === 'form_a' && <BKAgendaKerja user={user} />}
             {activeTab === 'form_b' && <BKUndanganOrtu user={user} />}
             {activeTab === 'form_c' && <BKHomeVisit user={user} />}
+            {activeTab === 'buku_tamu' && <BKBukuTamu user={user} />}
             {activeTab === 'form_d' && <BKTransaksiKasus user={user} />}
             {activeTab === 'form_e' && <BKKonselingIndividual user={user} />}
             {activeTab === 'form_f' && <BKKonselingKelompok user={user} />}
